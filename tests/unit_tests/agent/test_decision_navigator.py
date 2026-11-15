@@ -179,7 +179,9 @@ def test_chunked_level_scoring_scores_all_candidates(monkeypatch: pytest.MonkeyP
         sections={},
     )
     model = ScriptedDecisionModel(max_questions=2)  # batch_invoke chunks 4 docs into 2 sub-requests
-    navigator = DecisionNavigator(DecisionNavigatorConfig(beam_width=2, top_r_sections=1), model=model)
+    navigator = DecisionNavigator(
+        DecisionNavigatorConfig(beam_width=2, top_r_sections=1, near_tie_tolerance=0), model=model
+    )
     trace = NavigationTrace()
     ranked = navigator.rank_documents("q", trace=trace)
     assert len(ranked) == 2
@@ -309,7 +311,9 @@ def test_parallel_l2_workers_merge_traces(monkeypatch: pytest.MonkeyPatch) -> No
         sections={},
     )
     model = ScriptedDecisionModel()
-    navigator = DecisionNavigator(DecisionNavigatorConfig(beam_width=3, top_r_sections=1, l2_workers=3), model=model)
+    navigator = DecisionNavigator(
+        DecisionNavigatorConfig(beam_width=3, top_r_sections=1, l2_workers=3, near_tie_tolerance=0), model=model
+    )
     pack = navigator.navigate("q")
     assert pack.trace.dm_calls == 1 + 3  # L1 + one L2 batch per kept document
     assert pack.trace.dm_input_tokens == 10 * (4 + 3 * 2)  # 4 docs at L1 + 2 sections per doc at L2
@@ -533,4 +537,76 @@ def test_multi_candidate_level_still_flags_low_confidence(monkeypatch: pytest.Mo
     navigator = DecisionNavigator(DecisionNavigatorConfig(beam_width=1, top_r_sections=1), model=model)
     pack = navigator.navigate("q")
 
+    assert pack.sections
     assert pack.low_confidence is True
+
+
+def test_near_tie_sections_beyond_the_cut_stay_in_the_pack(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A relevance tie must not silently drop the loser of the cut.
+
+    Near-identical series ("national defense" vs "national defense and related
+    activities") both score highly; the actually-requested one can rank just
+    below the top-r cut, invisible to the synthesis agent.
+    """
+    doc_id = DOC_ROWS[0]["content_hash"]
+    _stub_graph(monkeypatch, docs=DOC_ROWS[:1], tocs={doc_id: _toc(doc_id, n_sections=3)}, sections={})
+    s1, s2, s3 = (f"{doc_id}::{i}" for i in (1, 2, 3))
+    model = ScriptedDecisionModel(probabilities={s1: 0.90, s3: 0.88, s2: 0.40})
+    navigator = DecisionNavigator(
+        DecisionNavigatorConfig(beam_width=1, top_r_sections=1, near_tie_tolerance=0.05), model=model
+    )
+    pack = navigator.navigate("Which national defense line?")
+
+    fetched = [s.section_id for s in pack.sections]
+    assert s1 in fetched  # top of the tie
+    assert s3 in fetched  # near-tie kept despite the top_r_sections=1 cut
+    assert s2 not in fetched  # clearly below tolerance: still dropped
+
+
+def test_render_flags_near_ties_for_the_synthesis_agent() -> None:
+    sid = {n: f"d::{n}" for n in (1, 2, 3)}
+    sections = [
+        dn.SectionEvidence(section_id=sid[1], title="National defense", document_id="d", score=0.912, text="a"),
+        dn.SectionEvidence(
+            section_id=sid[2],
+            title="National defense and related activities",
+            document_id="d",
+            score=0.898,
+            text="b",
+        ),
+        dn.SectionEvidence(section_id=sid[3], title="Unrelated", document_id="d", score=0.40, text="c"),
+    ]
+    pack = EvidencePack(query="q", sections=sections, trace=NavigationTrace(dm_calls=1))
+    text = pack.render(near_tie_tolerance=0.05)
+
+    warning_line = next(line for line in text.splitlines() if "Near-tie warning" in line)
+    assert f"[{sid[1]}]" in warning_line and f"[{sid[2]}]" in warning_line  # the tied pair is named
+    assert f"[{sid[3]}]" not in warning_line  # the unrelated section is not part of the tie
+
+    tie_free = EvidencePack(
+        query="q",
+        sections=[sections[0], sections[2]],
+        trace=NavigationTrace(dm_calls=1),
+    )
+    assert "Near-tie warning" not in tie_free.render(near_tie_tolerance=0.05)
+    assert "Near-tie warning" not in pack.render()  # disabled by default
+
+
+def test_near_tie_documents_beyond_the_beam_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A near-tie document stays in the beam so its sections remain fetchable."""
+    _stub_graph(
+        monkeypatch,
+        docs=DOC_ROWS,
+        tocs={d["content_hash"]: _toc(d["content_hash"]) for d in DOC_ROWS},
+        sections={},
+    )
+    model = ScriptedDecisionModel(probabilities={"doc_2": 0.95, "doc_0": 0.92, "doc_1": 0.10, "doc_3": 0.05})
+    navigator = DecisionNavigator(
+        DecisionNavigatorConfig(beam_width=1, top_r_sections=1, near_tie_tolerance=0.05), model=model
+    )
+    pack = navigator.navigate("q")
+
+    docs_in_pack = {s.document_id for s in pack.sections}
+    assert "doc_2" in docs_in_pack
+    assert "doc_0" in docs_in_pack  # near-tie document kept beyond beam_width=1
+    assert "doc_1" not in docs_in_pack

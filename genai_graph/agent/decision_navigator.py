@@ -100,6 +100,17 @@ class DecisionNavigatorConfig(BaseModel):
     # obeyed it for the remaining 20 resource units.
     retries: int = 1
     trace_top_k: int = 12
+    # Near-tie handling: relevance scoring cannot break a tie between
+    # near-identical series (revisions, aggregate vs component lines) or
+    # overlapping editions — both candidates score highly but only one matches the
+    # question's semantics (the OfficeQA "national defense" vs "national defense
+    # and related activities" failure mode). Candidates beyond the cut scoring
+    # within ``near_tie_tolerance`` of the level's top score stay in the pack
+    # (bounded by ``near_tie_max_extra`` so a flat score distribution cannot flood
+    # it), and the rendered pack flags the tie so the synthesis agent verifies the
+    # exact label/edition before computing. 0 disables the behaviour.
+    near_tie_tolerance: float = 0.05
+    near_tie_max_extra: int = 2
 
 
 class Candidate(BaseModel):
@@ -186,7 +197,7 @@ class EvidencePack(BaseModel):
     unanswerable: bool = False
     trace: NavigationTrace = Field(default_factory=NavigationTrace)
 
-    def render(self, pack_char_budget: int | None = None) -> str:
+    def render(self, pack_char_budget: int | None = None, *, near_tie_tolerance: float = 0.0) -> str:
         """Render the pack as the ``navigate_folder`` tool result text.
 
         Sections are included best-score-first under *pack_char_budget*; sections
@@ -201,6 +212,10 @@ class EvidencePack(BaseModel):
         same footer carries the pack delivery counters (inlined / pointer / chars)
         so the budget can be measured against the pointer round-trip cost instead
         of assumed.
+
+        When *near_tie_tolerance* > 0, a warning note is inserted whenever two or
+        more scored sections land within the tolerance of the top score — see
+        :meth:`_near_tie_note`.
         """
         if self.unanswerable:
             return (
@@ -218,7 +233,8 @@ class EvidencePack(BaseModel):
 
         budget = pack_char_budget if pack_char_budget is not None else 20000
         blocks: list[str] = [
-            f"## Evidence Pack — {len(self.sections)} section(s) selected by decision-model navigation"
+            f"## Evidence Pack — {len(self.sections)} section(s) selected by decision-model navigation",
+            *self._near_tie_note(near_tie_tolerance),
         ]
         remaining = budget
         by_score = sorted(self.sections, key=lambda s: s.score, reverse=True)
@@ -244,6 +260,31 @@ class EvidencePack(BaseModel):
         self.trace.pack_pointers = len(self.sections) - len(included)
         self.trace.pack_chars = sum(len(s.text) for s in self.sections if s.section_id in included)
         return "\n\n".join(blocks) + self._footer()
+
+    def _near_tie_note(self, tolerance: float) -> list[str]:
+        """Warn when selected sections score within *tolerance* of the top score.
+
+        A near-tie usually means near-identical series (revisions, aggregate vs
+        component lines) or overlapping editions: relevance scoring cannot pick
+        between them, so the synthesis agent must verify the exact label/edition
+        against the question wording before computing on any of them.
+        """
+        if tolerance <= 0:
+            return []
+        scored = sorted((s for s in self.sections if s.score > 0), key=lambda s: s.score, reverse=True)
+        if len(scored) < 2:
+            return []
+        tied = [s for s in scored[1:] if s.score >= scored[0].score - tolerance]
+        if not tied:
+            return []
+        named = ", ".join(f"[{s.section_id}] {s.title or ''} ({s.score:.3f})" for s in (scored[0], *tied))
+        return [
+            f"> **Near-tie warning:** {len(tied) + 1} sections score within {tolerance:.2f} of the top — "
+            f"likely near-identical series or overlapping editions: {named}. Verify the exact series label "
+            "and edition against the question wording BEFORE computing; if the pack only has pointers for "
+            "these, fetch them with `get_section_content` first; re-navigate with hints naming the "
+            "distinction when still unsure."
+        ]
 
     def _footer(self) -> str:
         """Return the ``[[navigation-trace]]`` JSON footer line appended to the pack."""
@@ -434,6 +475,11 @@ class DecisionNavigator:
     ) -> list[tuple[Candidate, float]]:
         """L1 — score every document in scope, return the top ``beam_width``.
 
+        Documents scoring within ``near_tie_tolerance`` of the top are kept even
+        when they fall beyond the beam cut: a near-tie document may be the real
+        target (revised edition, overlapping coverage), and dropping it makes the
+        tie invisible to the synthesis agent.
+
         With ``answerable_gate`` enabled, a corpus-level answerability Noul is
         answered in the same shared-context request and flags ``trace.unanswerable``.
         """
@@ -459,7 +505,7 @@ class DecisionNavigator:
             answerable = all_scores.get(_ANSWERABLE_QUESTION_ID)
             if answerable is not None and answerable < self.config.min_confidence:
                 trace.unanswerable = True
-        top = ranked[: self.config.beam_width]
+        top = self._extend_with_near_ties(ranked, ranked[: self.config.beam_width])
         if ranked:
             trace.levels.append(
                 LevelTrace(
@@ -490,7 +536,13 @@ class DecisionNavigator:
         trace: NavigationTrace | None = None,
         doc_label: str | None = None,
     ) -> tuple[list[tuple[Candidate, float]], list[dict[str, Any]]]:
-        """L2 — score a document's top-level sections; return (top-r ranked, its TOC rows)."""
+        """L2 — score a document's top-level sections; return (top-r ranked, its TOC rows).
+
+        Sections scoring within ``near_tie_tolerance`` of the top stay in the pack
+        even when they fall beyond the r cut — a near-tie section is often the
+        actually-requested series (the loser of a relevance tie between
+        near-identical labels).
+        """
         trace = trace or NavigationTrace()
         backend = self._backend()
         toc_rows = get_document_toc(backend, document_id)
@@ -500,7 +552,7 @@ class DecisionNavigator:
         n_available = len(candidates)
         candidates = self._apply_prefilter(backend, query, candidates, document_id=document_id)
         ranked, _scores = self._score_candidates(self._build_state(query, hints), candidates, trace)
-        kept = ranked[: (r or self.config.top_r_sections)]
+        kept = self._extend_with_near_ties(ranked, ranked[: (r or self.config.top_r_sections)])
         if ranked:
             trace.levels.append(
                 LevelTrace(
@@ -518,6 +570,32 @@ class DecisionNavigator:
     def _top_scores(self, ranked: list[tuple[Candidate, float]]) -> dict[str, float]:
         """Return the top ``trace_top_k`` candidate probabilities, for offline tuning."""
         return {c.id: round(p, 4) for c, p in ranked[: self.config.trace_top_k]}
+
+    def _extend_with_near_ties(
+        self,
+        ranked: list[tuple[Candidate, float]],
+        kept: list[tuple[Candidate, float]],
+    ) -> list[tuple[Candidate, float]]:
+        """Append beyond-the-cut candidates scoring within ``near_tie_tolerance`` of the top.
+
+        Relevance scoring cannot break a tie between near-identical candidates
+        (revised series, aggregate vs component lines, overlapping editions): the
+        loser of the cut must stay visible so the synthesis agent can
+        disambiguate. Bounded by ``near_tie_max_extra`` so a flat score
+        distribution cannot flood the pack; a no-op when the cut kept everything.
+        """
+        tolerance = self.config.near_tie_tolerance
+        if not ranked or not kept or len(kept) >= len(ranked) or tolerance <= 0:
+            return kept
+        top_score = ranked[0][1]
+        extended = list(kept)
+        for candidate, score in ranked[len(kept) :]:
+            if len(extended) - len(kept) >= self.config.near_tie_max_extra:
+                break
+            if score < top_score - tolerance:
+                break  # ranked descending: everything after is also below tolerance
+            extended.append((candidate, score))
+        return extended
 
     def _descend(
         self,

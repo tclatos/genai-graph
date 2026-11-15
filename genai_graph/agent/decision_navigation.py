@@ -117,8 +117,11 @@ def create_decision_navigation_tools(
                 logger.info("navigate_folder recovered on attempt {}/{}", attempt, attempts)
             # Best-score-first inclusion under the configured budget; oversized
             # sections become get_section_content pointers instead of evicted tool
-            # results.
-            return pack.render(navigator.config.pack_char_budget)
+            # results. Near-tie sections are flagged so the agent disambiguates
+            # near-identical series/editions before computing.
+            return pack.render(
+                navigator.config.pack_char_budget, near_tie_tolerance=navigator.config.near_tie_tolerance
+            )
 
         error = f"{type(last_error).__name__}: {last_error}" if last_error else "unknown error"
         return (

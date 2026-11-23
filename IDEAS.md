@@ -1,5 +1,76 @@
-# New benchark : Vidore v3
-https://huggingface.co/blog/QuentinJG/introducing-vidore-v3
+
+# There are many new offerings these days around ontologies, and many discussiion about what this term represents now and its relationship with similar concept (such as semantic layer, data schema, data catalog, ..).
+Write a 3 pages synthesis, with at least 2 parts : 
+
+1]  Presentation of the concept of ontology , how it evolves, what it represents now. Try to have a classification of the different meanings and connection to new concepts like GraphRAG.
+
+I like this post - take it into account: 
+----
+" I’ve found myself between two ontology worlds. On one hand, I’ve been working extensively with Palantir Foundry. On the other, I’m immersed in academic research in formal applied ontology.
+
+If you know both worlds, you’ve likely noticed tensions in how the term ontology is used.
+
+I think Foundry is a great platform, and I enjoy working with it. But I began asking: How does Palantir define an ontology?
+
+Palantir’s documentation offered two definitions and an architectural description:
+
+“An Ontology is a categorization of the world.”
+“An ontology is an artifact which stores ontological resources or entities.”
+An operational layer connecting digital assets to their real-world counterparts.
+
+These help explain Palantir’s approach, but I struggled to find a more detailed definition.
+
+Academic ontology research offers more detailed definitions.
+
+Thomas Gruber described an ontology as “an explicit specification of a conceptualization.”
+
+ISO/IEC 21838-1 defines an ontology in terms of a collection of terms, relational expressions, natural-language definitions, and one or more formal theories capturing their intended interpretations.
+
+Realist approaches, such as BFO, place particular emphasis on accurately representing entities in reality and the relationships among them.
+
+Based on these definitions, I don’t necessarily see two conflicting interpretations, but rather different expectations of what an ontology should be. Palantir’s definitions seem to emphasize categorization and operational functionality, while formal applied ontology places greater emphasis on precise definitions, logical consistency, and the representation of reality.
+
+I think much of the tension between these two worlds stems from these different expectations.
+
+My current thought is that Foundry applies ontological principles to create an operational semantic model. That’s valuable, but it doesn’t necessarily make every Foundry model a formal ontology.
+
+Ultimately, it may be up to the relevant standards organizations and governing bodies to determine which definitions, principles, and requirements are adopted within their respective domains."
+
+--
+
+
+
+You can also read :
+https://yearofthegraph.xyz/newsletter/2026/09/meaning-traversal-reasoning-action-the-graph-stack-for-agentic-ai-the-year-of-the-graph-newsletter-vol-32-autumn-2026/#mcetoc_1jrnpo84a9
+https://medium.com/@adnanmasood/from-data-to-decisions-how-knowledge-graphs-are-becoming-the-brain-of-the-modern-enterprise-1c3419375501
+
+and of course, use your knowledge and document you can find. 
+
+
+2]  A summary of recent offerings, with short description and how they fit in the classification. You shouls include at least (with an initial classification you should review):
+Ontology / knowledge-oriented
+
+Palantir Ontology
+Microsoft Fabric IQ Ontology
+Databricks Genie Ontology
+AWS Context Ontology Accelerator
+NVIDIA Auto Ontology
+ServiceNow Knowledge Graph
+
+Semantic / business-model layer
+
+Google Looker Semantic Layer / LookML
+Salesforce Data 360 Semantic Data Model / Tableau Semantics
+Snowflake Semantic Views
+SAP's semantic/ontology capabilities
+dbt Semantic Layer
+
+Interoperability / standardization
+
+Apache Ossie (incubating), formerly Open Semantic Interchange (OSI)
+
+
+
 
 
 

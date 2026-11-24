@@ -119,9 +119,8 @@ uv add "genai-tk @ git+https://github.com/tclatos/genai-tk@main"
 uv add "genai_graph @ git+https://github.com/tclatos/genai-graph@main"
 
 # 3. Bootstrap configuration, merged skills, benchmark tools, and starter files
-# (--extra harnessing installs the `deepagents` dependency required by
-# `cli docgraph agent` and any `type: deep` agent profile)
-uv run cli init --name "My Knowledge Graph App" --with-graph --extra harnessing
+# (deep agents are supported by default via genai-tk core dependencies)
+uv run cli init --name "My Knowledge Graph App" --with-graph
 
 # Optional: for active development with a local editable checkout of genai-graph:
 # uv run cli init --name "My Benchmark Suite" --with-graph --graph-path /path/to/genai-graph
@@ -155,7 +154,7 @@ uv run cli --help
 
 ### What a deep agent needs
 
-- The harnessing extra installed: `uv sync --extra harnessing` (`deepagents` is required by `type: deep` profiles).
+- Deep agents (`deepagents`) are installed by default in genai-tk core dependencies (no extra required for local deep agents).
 - Every model referenced by agent/docgraph profiles declared explicitly in `config/providers/llm.yaml` — never rely on models.dev fuzzy resolution.
 - Every middleware class: path verified against the real module layout (`genai_tk.agents.langchain.middleware.*`, `genai_graph.agent.middleware.map_before_search`) instead of copied from another project's YAML.
 

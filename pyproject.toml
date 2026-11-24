@@ -50,12 +50,13 @@ Repository = "https://github.com/tclatos/genai-graph"
 
 
 [project.optional-dependencies]
-# Agentic harness — required to RUN `cli docgraph agent` (type: deep agents).
-# Install with: uv sync --extra harnessing
-harnessing = ["genai-tk[harnessing]"]
+# Agentic harness — deep agents are now included in genai-tk core.
+# aio-sandbox and deerflow remain optional.
+aio-sandbox = ["genai-tk[aio-sandbox]"]
+deerflow    = ["genai-tk[deerflow]"]
 
 # Everything (for full installs / CI images)
-all = ["genai-graph[harnessing]"]
+all = ["genai-graph[aio-sandbox,deerflow]"]
 
 
 [dependency-groups]

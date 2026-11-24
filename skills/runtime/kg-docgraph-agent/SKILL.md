@@ -18,10 +18,12 @@ description: Build and run the genai-graph Document Graph deep agent — genai_g
 ## What it is
 
 A genai-tk `type: deep` agent (DeepAgents SDK) that answers questions by
-**navigating** the Ladybug Document Graph with read-only tools — no embeddings,
-no chunking. The agent orients with `get_folder_toc`, gets a document's section
-map with `get_document_toc`, reads only the relevant sections with
-`get_section_content`, and keyword-searches with `search_sections`.
+**navigating** the Ladybug Document Graph with read-only tools:
+- Orient with `get_folder_toc` (folder-level document overview)
+- Inspect section map, descriptions, and keywords with `get_document_toc`
+- Read section text with `get_section_content` (with line pagination)
+- Targeted hybrid search with `search_sections`
+- Visual chart/diagram examination with `query_image` (budgeted: max 3 calls)
 
 The navigation tools and target folder are **injected at runtime** by
 `create_docgraph_agent` (via the harness `extra_tools`) so `--db` / `--folder` /
@@ -65,8 +67,8 @@ an interactive REPL.
 ## CLI
 
 ```bash
-cli docgraph agent "What IT services is Alko requesting?" --folder <folder-id>
-cli docgraph agent --chat --folder <folder-id>
+cli docgraph agent "What IT services is Alko requesting?" --folder folder_273e65da416b2e72
+cli docgraph agent --chat --folder folder_273e65da416b2e72
 cli docgraph agent "Summarize the SLAs" --llm deepseek_v4flash@openrouter --db ./data/kg/tree.db
 cli docgraph agent "..." --profile docgraph --skill-dir ./extra-skills --recursion-limit 160
 ```
@@ -83,8 +85,8 @@ cli docgraph agent "..." --profile docgraph --skill-dir ./extra-skills --recursi
    folder_id=..., extra_skill_dirs=[...])` then `run_docgraph_agent`. The generic
    `genai_graph/agent/skills` are injected automatically; pass the project's
    use-case skills via `extra_skill_dirs` or list them in the profile.
-4. Install the `harnessing` extra (`uv sync --extra harnessing`) — `deepagents` is
-   required for `type: deep` agents.
+4. `deepagents` is installed by default in core dependencies (`uv sync`) — no extra
+   required for local deep agents.
 5. Declare **every** model the profile references explicitly in
    `config/providers/llm.yaml` — never rely on models.dev fuzzy resolution
    (the cache is unavailable offline, and fuzzy matches can pick the wrong
@@ -109,7 +111,7 @@ cli docgraph agent "..." --profile docgraph --skill-dir ./extra-skills --recursi
 ## Commands
 
 ```bash
-uv run cli docgraph agent "..." --folder <folder-id>
+uv run cli docgraph agent "..." --folder folder_273e65da416b2e72
 uv run ruff check genai_graph/agent genai_graph/core/commands_docgraph.py
 uv run just test
 ```

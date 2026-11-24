@@ -168,8 +168,8 @@ accepts any registered id or tag.
    folder_id=..., extra_skill_dirs=[...])` then `run_docgraph_agent`. The generic
    `genai_graph/agent/skills` are injected automatically; pass the project's
    use-case skills via `extra_skill_dirs` or list them in the profile.
-5. Install the `harnessing` extra (`uv sync --extra harnessing`) — `deepagents`
-   is required for `type: deep` agents.
+5. Deep agents (`deepagents`) are installed by default with `genai-tk` — no
+   extra required for local deep agents.
 
 ### rfq_pricing example
 

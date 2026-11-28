@@ -1,3 +1,8 @@
+---
+name: plan-prefectkgorchestration
+description: plan-prefectKgOrchestration
+disable-model-invocation: true
+---
 # Plan: Implement Prefect Orchestration for KG Injection Pipeline
 
 Migrate the KG creation workflow from direct CLI execution to Prefect-orchestrated flows for improved observability, resilience, and operational management while preserving existing CLI behavior.

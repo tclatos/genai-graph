@@ -1,3 +1,37 @@
+# 
+Implement /home/tcl/prj/genai-graph/docs/studies/BAML_replacemenent_with_LinkML.md
+Notes : 
+0/As the plan is to replace BAML, some genric functions can be  placed in genai-tk
+1/ we can get model capabilities (pdf, ...) through the loaded models.dev database
+2/  Consider using  https://github.com/mangiucugna/json_repair  with its new schema mode and llm.with_structured_output( ...include_raw=True) (async def structured_extract(
+    llm,
+    prompt,
+    model: type[BaseModel],
+):
+    runnable = llm.with_structured_output(
+        model,
+        include_raw=True,
+    )
+
+    result = await runnable.ainvoke(prompt)
+
+    # Fast path
+    if result["parsed"] is not None:
+        return result["parsed"]
+
+    # Recovery path
+    raw_json = extract_json(result["raw"])
+
+    repaired = repair_json(
+        raw_json,
+        schema=model.model_json_schema(),
+        return_objects=True,
+    )
+)
+
+
+
+
 
 # There are many new offerings these days around ontologies, and many discussiion about what this term represents now and its relationship with similar concept (such as semantic layer, data schema, data catalog, ..).
 Write a 3 pages synthesis, with at least 2 parts : 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.staging import (
     ingest_document_graph_from_staging,
     stage_document_graph_to_parquet,
@@ -86,7 +86,7 @@ def test_stage_and_ingest_document_graph_parquet(tmp_path: Path) -> None:
 
     # 3. Ingest into Ladybug DB
     db_path = tmp_path / "test.db"
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(str(db_path))
     try:
         res = ingest_document_graph_from_staging(backend, staging_dir)

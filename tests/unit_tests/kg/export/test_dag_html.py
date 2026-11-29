@@ -1,6 +1,6 @@
 """Tests for the DAG HTML generator and the refactored force-directed generator.
 
-Builds a tiny in-memory Kuzu graph (Folder -> Document -> Section -> Subsection)
+Builds a tiny in-memory Ladybug graph (Folder -> Document -> Section -> Subsection)
 and asserts that:
 * ``generate_dag_html`` produces a d3-dag/sugiyama page with the expected nodes
   and links injected as valid JSON.
@@ -51,7 +51,7 @@ def _extract_json_var(html: str, var: str, until: str) -> list[dict]:
 
 @pytest.fixture
 def dag_backend() -> object:
-    """An in-memory Kuzu backend populated with a tiny document tree."""
+    """An in-memory Ladybug backend populated with a tiny document tree."""
     backend = create_in_memory_backend()
     _build_tiny_tree(backend)
     return backend

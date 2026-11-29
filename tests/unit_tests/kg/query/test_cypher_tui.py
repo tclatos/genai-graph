@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from textual.widgets import Button, DataTable, OptionList, Static, TextArea
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.ui.textual.apps.cypher_tui import (
     CypherQueryApp,
     format_graph_df,
@@ -19,7 +19,7 @@ from genai_graph.ui.textual.apps.cypher_tui import (
 @pytest.fixture
 def sample_graph_db(temp_db_path: str) -> str:
     """Create a small test database with nodes and relationships."""
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(temp_db_path)
     backend.execute("CREATE NODE TABLE Company(id INT64, name STRING, PRIMARY KEY(id))")
     backend.execute("CREATE NODE TABLE Employee(id INT64, name STRING, role STRING, PRIMARY KEY(id))")
@@ -42,7 +42,7 @@ def test_load_cypher_examples() -> None:
 
 
 def test_introspect_schema(sample_graph_db: str) -> None:
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(sample_graph_db, read_only=True)
     nodes, rels = introspect_schema(backend)
     backend.close()

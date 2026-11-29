@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from genai_graph.core.commands_docbench import DocBenchCommands
 from genai_graph.core.commands_docgraph import DocGraphCommands
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import ingest_document_graph
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
 from genai_graph.ui.streamlit.components.docgraph_view import (
@@ -57,7 +57,7 @@ def sample_docgraph_db(temp_db_path: str, tmp_path: Path) -> tuple[str, Path]:
     img_file = tmp_path / "revenue_chart.png"
     img_file.write_bytes(b"dummy image data")
 
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(temp_db_path)
     ingest_document_graph(backend, DocumentGraphFactory(sources=[str(tmp_path)]))
     return temp_db_path, tmp_path
@@ -207,7 +207,7 @@ def test_resolve_image_path(tmp_path: Path) -> None:
 @pytest.mark.anyio
 async def test_async_fetch_docgraph_data(sample_docgraph_db: tuple[str, Path]) -> None:
     db_path, _ = sample_docgraph_db
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(db_path)
 
     stats = await fetch_database_stats(backend)
@@ -332,7 +332,7 @@ def test_build_tree_select_nodes_unwraps_synthetic_root() -> None:
 @pytest.mark.anyio
 async def test_async_fetch_section_markdown(sample_docgraph_db: tuple[str, Path]) -> None:
     db_path, _ = sample_docgraph_db
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(db_path)
 
     _, docs = await fetch_folders_and_documents(backend)

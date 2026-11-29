@@ -9,7 +9,6 @@ description: Build and navigate the genai-graph Document Graph — the Folder/Do
 
 - `docs/document-graph.md` — full schema, factories, CLI, querying
 - `genai_graph/kg/document_graph/ingest.py` — `ingest_document_graph`, `drop_document_graph`
-- `genai_graph/kg/document_graph/build.py` — the single build pipeline (`build_document_graph`, `warm_outline_cache`) wrapped by the CLI, workflow engine, and bench
 - `genai_graph/kg/document_graph/tree_parser.py` — heading-hierarchy parser
 - `genai_graph/kg/document_graph/repository.py` — section CRUD
 - `genai_graph/kg/factories/document_graph_factory.py` — `DocumentGraphFactory`, `DocumentGraphBundle`
@@ -25,14 +24,19 @@ every entity-extraction factory attaches to, and a substrate for agentic RAG whe
 walks a document's table of contents and reads section text directly (no embeddings).
 
 ```
-Folder ──CONTAINS──▶ Document ──HAS_SECTION──▶ MarkdownSection ──HAS_SUBSECTION──▶ MarkdownSection ──…
+Folder ──CONTAINS──▶ Document ──HAS_SECTION──▶ MarkdownSection ──HAS_SUBSECTION──▶ MarkdownSection
+                                                     │
+                                                 HAS_CHUNK
+                                                     ▼
+                                                SectionChunk
 ```
 
 | Node | Key | Notes |
 |---|---|---|
 | `Folder` | `folder_id` | A directory, `.zip` archive, or a single file's parent. |
-| `Document` | `content_hash` (xxHash of raw bytes) | Provenance anchor; carries `filename`, `relative_path`, `path`, `mime_type`, `token_count`, `section_count`. |
-| `MarkdownSection` | `section_id` = `{content_hash}::{sequence}` | One heading-delimited section (heading + body up to the next heading). A synthetic level-0 root section captures heading-less documents/preambles. |
+| `Document` | `content_hash` (xxHash of raw bytes) | Provenance anchor; carries `filename`, `relative_path`, `path`, `mime_type`, `markdown_hash`, `token_count`, `section_count`, plus `description` and `summary`. |
+| `MarkdownSection` | `section_id` = `{markdown_hash}::{sequence}` | One heading-delimited section (heading + body up to the next heading). Carries `description`, `summary`, and `keywords` (3–7 search terms). |
+| `SectionChunk` | `chunk_id` = `{section_id}::{chunk_index}` | Optional chunk node created when `retrieval.embeddings_id` is configured (~1500 tokens). |
 
 Sections form a flat table with `parent_section_id`; the hierarchy is materialized as
 `HAS_SUBSECTION` edges. A section's `text` is its own content only (non-overlapping), so
@@ -44,8 +48,9 @@ re-ingesting unchanged files is a no-op MERGE. When an entity factory
 `Document` node for the same file, it MERGEs into the *same* node — provenance and extracted
 entities share one graph node.
 
-There are **no `Chunk` nodes** — no chunking or embeddings. Chunking/embedding RAG is a
-separate path (`DocumentDirectoryFactory` as a base for custom pipelines).
+**Tables & Images:** Embedded directly in section markdown. Large tables (>30 lines) are
+condensed during outline generation. Uncaptioned images (>10KB) are described via VLM and cached.
+Visual reasoning uses the `query_image` tool (max 3 calls).
 
 ## Factories
 
@@ -62,11 +67,11 @@ mix of directories, files, and `.zip` archives; each becomes a `Folder`.
 ## Ingest
 
 ```python
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import ingest_document_graph, drop_document_graph
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
 
-backend = KuzuBackend()
+backend = LadybugBackend()
 backend.connect("./data/kg/tree.db")
 factory = DocumentGraphFactory(sources=["./docs"], include=["*.md"])
 result = ingest_document_graph(backend, factory)  # MERGEs everything
@@ -83,9 +88,8 @@ already in the graph (e.g. after a heading edit).
 `docgraph_build_step` (in `genai_graph/orchestration/workflow_steps.py`) ties
 markdownization, entity extraction, and the document graph into **one** database:
 
-1. Optionally dispatch `sources` through the ingest route table (`routes=`):
-   rule-selected workflows (markdownize for documents, web-page fetching for
-   URLs, …) run in parallel and converge to Markdown.
+1. Optionally markdownize `sources` (PPT/PDF/… or pre-existing Markdown) via
+   `genai_tk.workflow.markdownize.markdownize_flow`.
 2. Run each configured entity `factories` (e.g. a `MarkdownBamlFactory` subclass) into one
    KG named `kg_name`.
 3. Optionally ingest the `Folder → Document → MarkdownSection` graph over the same Markdown
@@ -103,29 +107,28 @@ the CLI, an agent's tools, and the Textual TUI:
 ```python
 from genai_graph.kg.query.document_graph_tools import (
     list_documents,
+    get_folder_toc,
     get_document_toc,
     get_section_content,
-    reconstruct_document,
-    reconstruct_section,
     search_sections,
+    query_image,
     create_document_graph_tools,
 )
 ```
 
-Documents are addressed by content hash (full or prefix), filename, or
-source path. `create_document_graph_tools(db_path)` wraps these as LangChain `BaseTool`s:
-`list_documents`, `get_document_toc`, `get_section_content`, `search_sections`. Wire them
+Documents are addressed by content hash (full or prefix), `markdown_hash`, filename, or
+source path. `create_document_graph_tools(db_path, max_image_queries=3)` wraps these as LangChain `BaseTool`s:
+`get_folder_toc`, `get_document_toc`, `get_section_content`, `search_sections`, `query_image`. Wire them
 into an agent profile (see `kg-query` and `genai-tk/add-tool`).
 
-The agentic RAG loop: `list_documents` → `get_document_toc` (the map) →
-`get_section_content` (only the sections worth reading) → answer. No embeddings, no chunk
-retrieval — the agent reads exactly the section text it navigated to.
+The agentic RAG loop: `get_folder_toc` → `get_document_toc` (the map with descriptions and keywords) →
+`get_section_content` (only the sections worth reading) → `query_image` (if visual confirmation needed, max 3) → answer.
 
 ## CLI
 
 ```bash
 cli docgraph build ./docs --db ./data/kg/tree.db           # markdownize + build document graph
-cli docgraph build ./RFQ.zip --db ./data/kg/tree.db --routes default
+cli docgraph build ./RFQ.zip --db ./data/kg/tree.db --profile fast
 cli docgraph run --workflow rainbow_extract -s ./some_file.pptx   # project entity-extraction workflow
 cli docgraph list --db ./data/kg/tree.db
 cli docgraph toc <filename-or-hash> --db ./data/kg/tree.db
@@ -171,4 +174,4 @@ uv run just test
 - `kg-factories` — `DocumentGraphFactory`/`MarkdownBamlFactory`/`DocumentDirectoryFactory`.
 - `kg-query` — `create_document_graph_tools` and the broader Cypher/Text-to-Cypher story.
 - `kg-workflows` — `docgraph_build_step` and `cli docgraph run`.
-- `genai-tk/workflow-engine` — the ingest route table and `markdownize_flow` used in step 1.
+- `genai-tk/workflow-engine` — `markdownize_flow` used in step 1.

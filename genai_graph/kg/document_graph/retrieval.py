@@ -30,7 +30,7 @@ from genai_tk.extra.nlp import (
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from genai_graph.kg.backend import KgBackend, KuzuBackend
+from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.document_graph.chunker import chunk_section_text
 from genai_graph.kg.embeddings_handler import EmbeddingsHandler
 
@@ -79,7 +79,7 @@ def resolve_embedding_dimension(embeddings_id: str) -> int:
 
 
 def _column_type(backend: KgBackend, table: str, col: str) -> str | None:
-    """Return the Kuzu type string of *col* on *table*, or None when absent."""
+    """Return the Ladybug type string of *col* on *table*, or None when absent."""
     try:
         for row in backend.execute(f"CALL table_info('{table}') RETURN *"):
             if str(row[1]) == col:
@@ -160,7 +160,7 @@ def ensure_section_fts_index(
     Returns the index name, or None when the FTS extension is unavailable or the
     section table has none of the expected text columns.
     """
-    if not isinstance(backend, KuzuBackend) or not backend.ensure_fts_extension():
+    if not isinstance(backend, LadybugBackend) or not backend.ensure_fts_extension():
         logger.warning("FTS extension unavailable; skipping BM25 index creation")
         return None
     cols = _table_columns(backend, "MarkdownSection")

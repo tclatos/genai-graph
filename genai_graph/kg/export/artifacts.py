@@ -667,8 +667,7 @@ def save_parquet_from_collector(
     """Save collected DataFrames from merge operations to parquet files.
 
     This is the preferred method for parquet export as it captures the
-    exact data being merged, avoiding the need to query it back out
-    (which can hit Kuzu bugs with relationships).
+    exact data being merged, avoiding the need to query it back out.
 
     Args:
         config_name: Name of the KG configuration
@@ -894,14 +893,14 @@ def validate_parquet_cache(config_name: str) -> tuple[bool, list[str]]:
 
 
 def _parse_struct_field_types(type_str: str) -> dict[str, str]:
-    """Parse field names and types from a Kuzu STRUCT type string, preserving order.
+    """Parse field names and types from a Ladybug STRUCT type string, preserving order.
 
     Example:
         >>> _parse_struct_field_types("STRUCT(objectives STRING[], scope STRING)")
         {'objectives': 'STRING[]', 'scope': 'STRING'}
 
     Returns:
-        Ordered dict of field_name -> kuzu_type
+        Ordered dict of field_name -> ladybug_type
     """
     if not type_str.startswith("STRUCT(") or not type_str.endswith(")"):
         return {}
@@ -936,14 +935,14 @@ def _parse_struct_field_types(type_str: str) -> dict[str, str]:
 
 
 def _parse_struct_field_order(type_str: str) -> list[str]:
-    """Parse field names from a Kuzu STRUCT type string, preserving order.
+    """Parse field names from a Ladybug STRUCT type string, preserving order.
 
     Example:
         >>> _parse_struct_field_order("STRUCT(objectives STRING[], scope STRING, requirements STRING[])")
         ['objectives', 'scope', 'requirements']
 
     Args:
-        type_str: Kuzu type string like "STRUCT(field1 TYPE1, field2 TYPE2, ...)"
+        type_str: Ladybug type string like "STRUCT(field1 TYPE1, field2 TYPE2, ...)"
 
     Returns:
         Ordered list of field names
@@ -995,7 +994,7 @@ def _reorder_struct_dict(d: dict[str, Any], expected_fields: list[str]) -> dict[
 
     Args:
         d: Dictionary with potentially wrong key order
-        expected_fields: Expected field order from Kuzu schema
+        expected_fields: Expected field order from Ladybug schema
 
     Returns:
         New dict with keys in correct order
@@ -1042,14 +1041,14 @@ def import_from_parquet(
     # Get the active parquet collector (if any) to also collect imported data
     collector = get_parquet_collector()
 
-    # Get kuzu connection
-    kuzu_conn = backend.conn if hasattr(backend, "conn") else backend
+    # Get database connection
+    ladybug_conn = backend.conn if hasattr(backend, "conn") else backend
 
     # Get primary key info for each table by querying the database schema
     pk_info: dict[str, str] = {}
     try:
         # Query the schema to get primary key columns
-        tables_result = kuzu_conn.execute("CALL show_tables() RETURN *")
+        tables_result = ladybug_conn.execute("CALL show_tables() RETURN *")
         tables_df = tables_result.get_as_df() if hasattr(tables_result, "get_as_df") else pd.DataFrame()
 
         for _, row in tables_df.iterrows():
@@ -1057,7 +1056,7 @@ def import_from_parquet(
                 table_name = row["name"]
                 try:
                     # Get table info including primary key
-                    info_result = kuzu_conn.execute(f"CALL table_info('{table_name}') RETURN *")
+                    info_result = ladybug_conn.execute(f"CALL table_info('{table_name}') RETURN *")
                     info_df = info_result.get_as_df() if hasattr(info_result, "get_as_df") else pd.DataFrame()
                     # Find the primary key column - column is named "primary key" with a space
                     pk_col_name = "primary key" if "primary key" in info_df.columns else "is_primary_key"
@@ -1083,7 +1082,7 @@ def import_from_parquet(
             # columns (embedding vectors) crash on read with:
             #   TypeError: data type 'list<item: double>[pyarrow]' not understood
             # Stripping the metadata makes pyarrow return plain object-dtype columns
-            # (numpy arrays) which we can later re-wrap for Kuzu.
+            # (numpy arrays) which we can later re-wrap for Ladybug.
             raw_table = pq.read_table(str(parquet_path))
             df = raw_table.replace_schema_metadata({}).to_pandas()
             if df.empty:
@@ -1092,13 +1091,13 @@ def import_from_parquet(
             # Check for missing columns in the table schema and add them if needed
             # This handles schema evolution when importing from different sources
             struct_col_fields: dict[str, list[str]] = {}  # col_name -> expected field order
-            struct_col_types: dict[str, dict[str, str]] = {}  # col_name -> {sub_field: kuzu_type}
+            struct_col_types: dict[str, dict[str, str]] = {}  # col_name -> {sub_field: ladybug_type}
             try:
-                info_result = kuzu_conn.execute(f"CALL table_info('{node_type}') RETURN *")
+                info_result = ladybug_conn.execute(f"CALL table_info('{node_type}') RETURN *")
                 info_df = info_result.get_as_df() if hasattr(info_result, "get_as_df") else pd.DataFrame()
                 existing_cols = set(info_df["name"].tolist()) if "name" in info_df.columns else set()
 
-                # Parse struct column field order from Kuzu schema types
+                # Parse struct column field order from Ladybug schema types
                 if "type" in info_df.columns and "name" in info_df.columns:
                     for _, row in info_df.iterrows():
                         col_type = str(row["type"])
@@ -1112,28 +1111,28 @@ def import_from_parquet(
 
                 for col in df.columns:
                     if col not in existing_cols:
-                        # Infer Kuzu type from pandas dtype
+                        # Infer Ladybug type from pandas dtype
                         dtype = df[col].dtype
                         if dtype == "object":
-                            kuzu_type = "STRING"
+                            ladybug_type = "STRING"
                         elif dtype == "int64":
-                            kuzu_type = "INT64"
+                            ladybug_type = "INT64"
                         elif dtype == "float64":
-                            kuzu_type = "DOUBLE"
+                            ladybug_type = "DOUBLE"
                         elif dtype == "bool":
-                            kuzu_type = "BOOL"
+                            ladybug_type = "BOOL"
                         else:
-                            kuzu_type = "STRING"  # fallback
+                            ladybug_type = "STRING"  # fallback
 
                         try:
-                            kuzu_conn.execute(f"ALTER TABLE {node_type} ADD {col} {kuzu_type}")
-                            logger.debug(f"Added column {col} ({kuzu_type}) to {node_type}")
+                            ladybug_conn.execute(f"ALTER TABLE {node_type} ADD {col} {ladybug_type}")
+                            logger.debug(f"Added column {col} ({ladybug_type}) to {node_type}")
                         except Exception as alter_exc:
                             logger.debug(f"Could not add column {col} to {node_type}: {alter_exc}")
             except Exception as schema_exc:
                 logger.debug(f"Could not check schema for {node_type}: {schema_exc}")
 
-            # Convert numpy arrays to Python lists/values for Kuzu compatibility
+            # Convert numpy arrays to Python lists/values for Ladybug compatibility
             import numpy as np
 
             def convert_numpy_recursive(obj: object) -> object:
@@ -1162,8 +1161,8 @@ def import_from_parquet(
                             # Convert numpy types to Python native types
                             df[col] = df[col].apply(lambda x: convert_numpy_recursive(x) if x is not None else None)
 
-            # Reorder struct column dict keys to match Kuzu's expected field order.
-            # PyArrow may alphabetize struct fields when writing parquet, but Kuzu
+            # Reorder struct column dict keys to match Ladybug's expected field order.
+            # PyArrow may alphabetize struct fields when writing parquet, but Ladybug
             # requires them in the exact schema order. See docs/cache_invalidation_strategy.md
             for col, expected_fields in struct_col_fields.items():
                 if col in df.columns and df[col].dtype == "object" and len(df) > 0:
@@ -1174,9 +1173,9 @@ def import_from_parquet(
                     logger.debug(f"Reordered struct fields for {node_type}.{col}: {expected_fields}")
 
             # Re-wrap embedding columns (name ends with _embedding) as Arrow-backed
-            # list<float64> so Kuzu's LOAD FROM df scanner maps them to FLOAT[N] columns.
+            # list<float64> so Ladybug's LOAD FROM df scanner maps them to FLOAT[N] columns.
             # After the pyarrow-stripped read above the values are numpy.ndarray objects;
-            # plain object-dtype lists would be inferred as STRING by Kuzu.
+            # plain object-dtype lists would be inferred as STRING by Ladybug.
             try:
                 import numpy as np
 
@@ -1246,7 +1245,7 @@ def import_from_parquet(
                     MERGE (n:{node_type} {{{pk_field}: {pk_field}}})
                 """
 
-            kuzu_conn.execute(merge_query)
+            ladybug_conn.execute(merge_query)
             nodes_imported += len(df)
             logger.debug(f"Imported {len(df)} {node_type} nodes from parquet (pk={pk_field})")
 
@@ -1291,7 +1290,7 @@ def import_from_parquet(
                             LOAD FROM retry_arrow
                             MERGE (n:{node_type} {{{pk_field}: {pk_field}}})
                         """
-                    kuzu_conn.execute(retry_query)
+                    ladybug_conn.execute(retry_query)
                     nodes_imported += len(df)
                     logger.info(
                         f"Imported {len(df)} {node_type} nodes without embeddings "
@@ -1341,7 +1340,7 @@ def import_from_parquet(
                         CREATE (a)-[:{rel_type}{props_str}]->(b)
                     """
 
-                    kuzu_conn.execute(create_query)
+                    ladybug_conn.execute(create_query)
                     rels_imported += len(merge_df)
                     logger.debug(
                         f"Imported {len(merge_df)} {rel_type} relationships from parquet ({from_type}->{to_type})"

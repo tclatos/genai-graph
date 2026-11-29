@@ -1,4 +1,4 @@
-"""Integration tests for Kuzu embeddings functionality.
+"""Integration tests for Ladybug embeddings functionality.
 
 Tests cover:
 - Scenario A: Pre-computed embeddings (L3 descriptionEmbedding from Neo4j)
@@ -7,7 +7,7 @@ Tests cover:
 - Scenario D: Vector index queries and caching behavior
 - Scenario E: embedding_field_dimensions + FLOAT[N] schema for pre-computed fields
 - Scenario F: Neo4j JSON-string embedding deserialization
-- Scenario G: DataFrame float-list → ArrowExtensionArray for Kuzu LOAD FROM df
+- Scenario G: DataFrame float-list → ArrowExtensionArray for Ladybug LOAD FROM df
 """
 
 import tempfile
@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, Field
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.embeddings_handler import EmbeddingsHandler
 from genai_graph.kg.schema.core import GraphNode
 
@@ -31,11 +31,11 @@ class SimpleNode(BaseModel):
 
 
 @pytest.fixture
-def temp_kuzu_db():
-    """Create a temporary Kuzu database."""
+def temp_ladybug_db():
+    """Create a temporary Ladybug database."""
     with tempfile.TemporaryDirectory() as tmpdir:
-        db_path = Path(tmpdir) / "test.kuzu"
-        backend = KuzuBackend()
+        db_path = Path(tmpdir) / "test.ladybug"
+        backend = LadybugBackend()
         backend.connect(str(db_path))
         yield backend, db_path
         backend.close()
@@ -117,37 +117,37 @@ class TestEmbeddingsHandler:
         assert "description" in embeddings
 
 
-class TestKuzuFloatArrayType:
-    """Test Kuzu FLOAT[] type mapping and storage."""
+class TestLadybugFloatArrayType:
+    """Test Ladybug FLOAT[] type mapping and storage."""
 
     def test_float_array_type_mapping(self):
-        """Test that list[float] maps to FLOAT[] in Kuzu."""
-        from genai_graph.kg.ingest.extract import _get_kuzu_type
+        """Test that list[float] maps to FLOAT[] in Ladybug."""
+        from genai_graph.kg.ingest.extract import _get_ladybug_type
 
-        kuzu_type = _get_kuzu_type(list[float])
-        assert kuzu_type == "FLOAT[]"
+        ladybug_type = _get_ladybug_type(list[float])
+        assert ladybug_type == "FLOAT[]"
 
     def test_string_array_type_mapping(self):
         """Test that list[str] still maps to STRING[]."""
-        from genai_graph.kg.ingest.extract import _get_kuzu_type
+        from genai_graph.kg.ingest.extract import _get_ladybug_type
 
-        kuzu_type = _get_kuzu_type(list[str])
-        assert kuzu_type == "STRING[]"
+        ladybug_type = _get_ladybug_type(list[str])
+        assert ladybug_type == "STRING[]"
 
     def test_optional_float_array(self):
         """Test that Optional[list[float]] maps to FLOAT[]."""
-        from genai_graph.kg.ingest.extract import _get_kuzu_type
+        from genai_graph.kg.ingest.extract import _get_ladybug_type
 
-        kuzu_type = _get_kuzu_type(list[float] | None)
-        assert kuzu_type == "FLOAT[]"
+        ladybug_type = _get_ladybug_type(list[float] | None)
+        assert ladybug_type == "FLOAT[]"
 
 
 class TestSchemaCreationWithEmbeddings:
     """Test schema creation with embedding fields."""
 
-    def test_simple_node_schema_with_embedding(self, temp_kuzu_db):
+    def test_simple_node_schema_with_embedding(self, temp_ladybug_db):
         """Test creating schema for node with embedding field."""
-        backend, _ = temp_kuzu_db
+        backend, _ = temp_ladybug_db
 
         # Create table with embedding column
         backend.execute(
@@ -165,9 +165,9 @@ class TestSchemaCreationWithEmbeddings:
         result = backend.execute("CALL table_info('SimpleNode') RETURN *;")
         assert result is not None
 
-    def test_insert_embedding_data(self, temp_kuzu_db):
+    def test_insert_embedding_data(self, temp_ladybug_db):
         """Test inserting nodes with embedding data."""
-        backend, _ = temp_kuzu_db
+        backend, _ = temp_ladybug_db
 
         # Create table
         backend.execute(
@@ -202,16 +202,16 @@ class TestSchemaCreationWithEmbeddings:
 class TestVectorIndexCreation:
     """Test vector index creation and querying."""
 
-    def test_ensure_vector_extension(self, temp_kuzu_db):
+    def test_ensure_vector_extension(self, temp_ladybug_db):
         """Test that vector extension can be loaded."""
-        backend, _ = temp_kuzu_db
+        backend, _ = temp_ladybug_db
 
         # Should not raise
         backend.ensure_vector_extension()
 
-    def test_create_vector_index(self, temp_kuzu_db):
+    def test_create_vector_index(self, temp_ladybug_db):
         """Test creating a vector index."""
-        backend, _ = temp_kuzu_db
+        backend, _ = temp_ladybug_db
         backend.ensure_vector_extension()
 
         # Create table and index
@@ -241,9 +241,9 @@ class TestVectorIndexCreation:
         index_names = df.get_column("index_name").to_list() if hasattr(df, "get_column") else list(df["index_name"])
         assert "test_doc_title_index" in index_names
 
-    def test_vector_index_with_dummy_data(self, temp_kuzu_db):
+    def test_vector_index_with_dummy_data(self, temp_ladybug_db):
         """Test vector index query with synthetic data."""
-        backend, _ = temp_kuzu_db
+        backend, _ = temp_ladybug_db
         backend.ensure_vector_extension()
 
         # Create table
@@ -422,14 +422,14 @@ class TestDocGenerationWithEmbeddings:
 
     def test_float_array_in_json_schema(self):
         """Test that FLOAT[] is correctly represented in JSON schema."""
-        from genai_graph.kg.schema._helpers import _get_kuzu_type_for_field
+        from genai_graph.kg.schema._helpers import _get_ladybug_type_for_field
 
-        kuzu_type = _get_kuzu_type_for_field(list[float])
-        assert kuzu_type == "FLOAT[]"
+        ladybug_type = _get_ladybug_type_for_field(list[float])
+        assert ladybug_type == "FLOAT[]"
 
         # Also test optional
-        kuzu_type_opt = _get_kuzu_type_for_field(list[float] | None)
-        assert kuzu_type_opt == "FLOAT[]"
+        ladybug_type_opt = _get_ladybug_type_for_field(list[float] | None)
+        assert ladybug_type_opt == "FLOAT[]"
 
 
 # ---------------------------------------------------------------------------
@@ -455,11 +455,11 @@ class TestEmbeddingFieldDimensions:
         node._embedding_field_dimensions = {"test_embedding": 1536}
         assert node.embedding_field_dimensions == {"test_embedding": 1536}
 
-    def test_create_schema_uses_float_n_for_known_dimension(self, temp_kuzu_db):
+    def test_create_schema_uses_float_n_for_known_dimension(self, temp_ladybug_db):
         """Test that create_schema() emits FLOAT[N] when dimension is known."""
         from genai_graph.kg.ingest.extract import create_schema
 
-        backend, _ = temp_kuzu_db
+        backend, _ = temp_ladybug_db
 
         node = GraphNode(
             node_class=SimpleNode,
@@ -477,11 +477,11 @@ class TestEmbeddingFieldDimensions:
         # test_embedding is already in the model — dimension should be FLOAT[768]
         assert col_types.get("test_embedding") == "FLOAT[768]"
 
-    def test_create_schema_falls_back_to_float_array_without_dimension(self, temp_kuzu_db):
+    def test_create_schema_falls_back_to_float_array_without_dimension(self, temp_ladybug_db):
         """Test that create_schema() emits FLOAT[] when no dimension is provided."""
         from genai_graph.kg.ingest.extract import create_schema
 
-        backend, _ = temp_kuzu_db
+        backend, _ = temp_ladybug_db
 
         node = GraphNode(
             node_class=SimpleNode,
@@ -497,11 +497,11 @@ class TestEmbeddingFieldDimensions:
         col_types = dict(zip(df["name"].tolist(), df["type"].tolist(), strict=True))
         assert col_types.get("test_embedding") == "FLOAT[]"
 
-    def test_create_schema_float_n_allows_vector_index(self, temp_kuzu_db):
+    def test_create_schema_float_n_allows_vector_index(self, temp_ladybug_db):
         """Test that FLOAT[N] columns can have HNSW vector indexes created on them."""
         from genai_graph.kg.ingest.extract import create_schema
 
-        backend, _ = temp_kuzu_db
+        backend, _ = temp_ladybug_db
         backend.ensure_vector_extension()
 
         node = GraphNode(
@@ -639,13 +639,13 @@ class TestNeo4jNodeMappingIndexFields:
 class TestEmbeddingDeserialization:
     """Test deserialization of JSON-string float arrays during Neo4j import."""
 
-    def test_infer_kuzu_type_list_of_floats(self):
-        """Test that _infer_kuzu_type detects list[float] as FLOAT[]."""
+    def test_infer_ladybug_type_list_of_floats(self):
+        """Test that _infer_ladybug_type detects list[float] as FLOAT[]."""
         # This is a nested function; test through the public import path indirectly
         # by checking the create_schema type mapping instead
-        from genai_graph.kg.ingest.extract import _get_kuzu_type
+        from genai_graph.kg.ingest.extract import _get_ladybug_type
 
-        assert _get_kuzu_type(list[float]) == "FLOAT[]"
+        assert _get_ladybug_type(list[float]) == "FLOAT[]"
 
     def test_neo4j_factory_deserializes_json_string_embedding(self):
         """Test that build_nodes_and_relationships parses JSON-encoded embedding strings."""
@@ -840,13 +840,13 @@ class TestArrowTableFloatArrayType:
         tags = table.column("tags")[0].as_py()
         assert tags == ["alpha", "beta"]
 
-    def test_float_list_column_survives_kuzu_load(self, temp_kuzu_db):
-        """Test that an Arrow table with list<float64> can be loaded by Kuzu."""
+    def test_float_list_column_survives_ladybug_load(self, temp_ladybug_db):
+        """Test that an Arrow table with list<float64> can be loaded by Ladybug."""
         from pydantic import BaseModel
 
         from genai_graph.kg.ingest.merge import NodeTypeConfig, _build_node_arrow_schema, _prepare_node_arrow_table
 
-        backend, _ = temp_kuzu_db
+        backend, _ = temp_ladybug_db
         backend.execute(
             """
             CREATE NODE TABLE EmbNode (
@@ -871,8 +871,8 @@ class TestArrowTableFloatArrayType:
         ]
         arrow_table = _prepare_node_arrow_table(node_list, config)  # noqa: F841
 
-        kuzu_conn = backend.conn
-        kuzu_conn.execute(
+        ladybug_conn = backend.conn
+        ladybug_conn.execute(
             """
             LOAD FROM arrow_table
             MERGE (n:EmbNode {id: id})

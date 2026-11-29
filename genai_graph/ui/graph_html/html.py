@@ -77,7 +77,7 @@ def generate_html(
     """Generate an HTML graph visualization from a graph connection/backend.
 
     Args:
-        connection: Object exposing an execute() method (e.g. KgBackend or kuzu.Connection) connected to a database that uses
+        connection: Object exposing an execute() method (e.g. KgBackend or ladybug.Connection) connected to a database that uses
             a schema with Node(id, name, type, properties) and EDGE(relationship_name, properties).
         destination_file_path: Optional path to write the HTML file. If omitted,
             the file will be saved as "graph_visualization.html" in the user's home directory.

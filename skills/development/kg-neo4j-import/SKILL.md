@@ -1,6 +1,6 @@
 ---
 name: kg-neo4j-import
-description: Import Neo4j JSONL exports into a genai-graph Ladybug database — SchemaAnalyzer, Neo4jToKuzuConverter, the cli neo4j analyze/convert/subset/import/query/info commands, and the typed Neo4jImportFactory with Neo4jNodeMapping/Neo4jRelationMapping. Use when migrating a Neo4j graph, editing genai_graph/neo4j_import, or wiring a Neo4j source into a multi-factory KG.
+description: Import Neo4j JSONL exports into a genai-graph Ladybug database — SchemaAnalyzer, Neo4jToLadybugConverter, the cli neo4j analyze/convert/subset/import/query/info commands, and the typed Neo4jImportFactory with Neo4jNodeMapping/Neo4jRelationMapping. Use when migrating a Neo4j graph, editing genai_graph/neo4j_import, or wiring a Neo4j source into a multi-factory KG.
 ---
 
 # GenAI Graph Neo4j Import
@@ -10,8 +10,8 @@ description: Import Neo4j JSONL exports into a genai-graph Ladybug database — 
 - `docs/graph-authoring-patterns.md` — Pattern 3 (Neo4j exports)
 - `genai_graph/neo4j_import/__init__.py` — public exports
 - `genai_graph/neo4j_import/schema_analyzer.py` — `SchemaAnalyzer`
-- `genai_graph/neo4j_import/converter.py` — `Neo4jToKuzuConverter`
-- `genai_graph/neo4j_import/kuzu_manager.py` — Ladybug import helpers
+- `genai_graph/neo4j_import/converter.py` — `Neo4jToLadybugConverter`
+- `genai_graph/neo4j_import/ladybug_manager.py` — Ladybug import helpers
 - `genai_graph/neo4j_import/commands.py` — `Neo4jCommands` (`cli neo4j`)
 - `genai_graph/kg/factories/neo4j_factory.py` — `Neo4jImportFactory`, `Neo4jNodeMapping`, `Neo4jRelationMapping`
 
@@ -50,19 +50,19 @@ All path arguments accept `${paths.*}` config variables (resolved via
 ## Programmatic API
 
 ```python
-from genai_graph.neo4j_import import SchemaAnalyzer, Neo4jToKuzuConverter
+from genai_graph.neo4j_import import SchemaAnalyzer, Neo4jToLadybugConverter
 from pathlib import Path
 
 analyzer = SchemaAnalyzer(Path("export.jsonl"))
 analyzer.analyze()
-statements = analyzer.generate_kuzu_schema()  # CREATE NODE TABLE / CREATE REL TABLE …
+statements = analyzer.generate_ladybug_schema()  # CREATE NODE TABLE / CREATE REL TABLE …
 
-converter = Neo4jToKuzuConverter(Path("export.jsonl"))
+converter = Neo4jToLadybugConverter(Path("export.jsonl"))
 stats = converter.convert(Path("./ladybug_import"))  # per-label JSON files
 ```
 
 `SchemaAnalyzer` extracts node labels, relationship types, and properties and emits
-Ladybug `CREATE NODE TABLE` / `CREATE REL TABLE` statements. `Neo4jToKuzuConverter` writes
+Ladybug `CREATE NODE TABLE` / `CREATE REL TABLE` statements. `Neo4jToLadybugConverter` writes
 separate JSON files per label/rel type, suitable for Ladybug `COPY FROM`.
 
 ## Typed factory (selective, merges with other sources)

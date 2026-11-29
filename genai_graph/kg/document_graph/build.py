@@ -205,7 +205,7 @@ def build_document_graph(
         Ingest statistics dict with counts, `files_degraded`, per-stage
         ``timings`` (seconds), `db_path` and combined warnings.
     """
-    from genai_graph.kg.backend import KuzuBackend
+    from genai_graph.kg.backend import LadybugBackend
     from genai_graph.kg.document_graph.ingest import drop_document_graph, ingest_document_graph
     from genai_graph.kg.document_graph.retrieval import RetrievalConfig
     from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
@@ -239,7 +239,7 @@ def build_document_graph(
     )
 
     timings: dict[str, float] = {}
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(str(db_p))
     try:
         if delete_first:

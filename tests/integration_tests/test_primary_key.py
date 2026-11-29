@@ -1,4 +1,4 @@
-"""Test PRIMARY KEY configuration in Kuzu tables."""
+"""Test PRIMARY KEY configuration in Ladybug tables."""
 
 from pydantic import BaseModel
 

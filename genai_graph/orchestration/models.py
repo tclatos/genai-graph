@@ -25,7 +25,7 @@ class GraphFilter(BaseModel):
     """
 
     node_label: str
-    """Kuzu node table name to match against (e.g. ``'Opportunity'``)."""
+    """Ladybug node table name to match against (e.g. ``'Opportunity'``)."""
     property: str
     """Node property holding the primary key value (e.g. ``'opportunity_id'``)."""
 

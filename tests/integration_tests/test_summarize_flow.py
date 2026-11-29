@@ -40,9 +40,9 @@ def _fake_call_llm(
 def test_summarize_flow_end_to_end(temp_db_path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "guide.md").write_text(DOC.format(filler="Setup instructions. " * 60), encoding="utf-8")
 
-    from genai_graph.kg.backend import KuzuBackend
+    from genai_graph.kg.backend import LadybugBackend
 
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(temp_db_path)
     ingest_document_graph(backend, DocumentGraphFactory(sources=[str(tmp_path)]))
     # The flow opens its own Ladybug Database on temp_db_path; close the ingest

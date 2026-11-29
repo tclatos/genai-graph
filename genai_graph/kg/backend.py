@@ -1,7 +1,7 @@
 """Knowledge Graph database backend abstraction layer.
 
 This module provides an abstract interface for graph databases and concrete
-implementations for different backends (Kuzu, Neo4j, etc.).
+implementations for different backends (Ladybug, Neo4j, etc.).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 # Process-wide lock serializing native extension INSTALL/LOAD calls.
 #
-# Kuzu/Ladybug native code corrupts the heap when extensions are installed or
+# Ladybug native code corrupts the heap when extensions are installed or
 # loaded concurrently from several connections/threads (observed as SIGSEGV /
 # "malloc(): unsorted double linked list corrupted" during parallel hybrid
 # searches). All INSTALL/LOAD EXTENSION statements must therefore run while
@@ -160,7 +160,7 @@ class KgBackend(QueryExecutor, ABC):
         """Get the query language used by this backend.
 
         Returns:
-            Query language name (e.g., 'Cypher', 'KuzuQL')
+            Query language name (e.g., 'Cypher')
         """
         ...
 
@@ -222,10 +222,7 @@ class KgBackend(QueryExecutor, ABC):
 
 
 class LadybugBackend(KgBackend):
-    """Ladybug graph database backend implementation.
-
-    Ladybug is a maintained fork of Kuzu with full API compatibility.
-    """
+    """Ladybug graph database backend implementation."""
 
     def __init__(self) -> None:
         """Initialize Ladybug backend."""
@@ -724,14 +721,14 @@ def create_backend(backend_type: str = "ladybug") -> KgBackend:
     """Create a graph backend instance.
 
     Args:
-        backend_type: Type of backend ('ladybug', 'kuzu', 'neo4j')
+        backend_type: Type of backend ('ladybug', 'neo4j')
 
     Returns:
         KgBackend instance
     """
     backends = {
         "ladybug": LadybugBackend,
-        "kuzu": LadybugBackend,
+        "kuzu": LadybugBackend,  # legacy fallback
         "neo4j": Neo4jBackend,
     }
 
@@ -792,7 +789,7 @@ def create_backend_from_config(config_key: str = "default", kg_config_name: str 
         raise ValueError(f"Missing 'type' in graph_db config for '{config_key}'")
 
     # Use KgManager-derived path if kg_config_name is provided
-    if kg_config_name and backend_type.lower() == "kuzu":
+    if kg_config_name and backend_type.lower() in ("ladybug", "kuzu"):
         from genai_graph.kg.manager import get_kg_manager
 
         manager = get_kg_manager()
@@ -818,8 +815,8 @@ def create_backend_from_config(config_key: str = "default", kg_config_name: str 
     connection_path_str = str(connection_path)
 
     # Handle different backend types
-    if backend_type.lower() == "kuzu":
-        # Ensure parent directory exists for Kuzu
+    if backend_type.lower() in ("ladybug", "kuzu"):
+        # Ensure parent directory exists for Ladybug
         db_path = Path(connection_path_str)
         db_path.parent.mkdir(parents=True, exist_ok=True)
         backend.connect(connection_path_str)
@@ -861,8 +858,8 @@ def get_backend_storage_path_from_config(config_key: str = "default", kg_config_
     db_config = _normalize_db_config(graph_db_config[config_key])
     backend_type = db_config.get("type", "")
 
-    # Use KgManager-derived path if kg_config_name is provided for Kuzu backend
-    if kg_config_name and backend_type.lower() == "kuzu":
+    # Use KgManager-derived path if kg_config_name is provided for Ladybug backend
+    if kg_config_name and backend_type.lower() in ("ladybug", "kuzu"):
         from genai_graph.kg.manager import get_kg_manager
 
         manager = get_kg_manager()
@@ -885,7 +882,7 @@ def delete_backend_storage_from_config(config_key: str = "default", kg_config_na
     entire knowledge graph database in a backend-agnostic way. If kg_config_name is
     provided, uses the KG outcome manager to determine the path.
 
-    For Kuzu databases, also removes associated WAL (write-ahead log) files.
+    For Ladybug databases, also removes associated WAL (write-ahead log) files.
 
     Args:
         config_key: Key in the ``graph_db`` config section.
@@ -904,7 +901,7 @@ def delete_backend_storage_from_config(config_key: str = "default", kg_config_na
 
     if db_path.is_file():
         db_path.unlink()
-        # Also remove WAL file if it exists (Kuzu write-ahead log)
+        # Also remove WAL file if it exists (Ladybug write-ahead log)
         wal_path = Path(str(db_path) + ".wal")
         if wal_path.exists():
             wal_path.unlink()

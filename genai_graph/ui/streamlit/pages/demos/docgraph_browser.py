@@ -248,7 +248,7 @@ async def render_docgraph_explorer() -> None:
             "Database Path (.lbdb / .db)",
             value=st.session_state.docgraph_db_path,
             placeholder="/path/to/docgraph.db",
-            help="Path to the Ladybug / Kuzu database directory",
+            help="Path to the Ladybug database directory",
         )
         st.session_state.docgraph_db_path = db_path_input.strip()
 

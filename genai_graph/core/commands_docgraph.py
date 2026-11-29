@@ -28,7 +28,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.tree import Tree
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 
 console = Console()
 
@@ -40,7 +40,7 @@ def _connect_display(db_path: str) -> Any:
     alongside writers); falls back to a read-write open for a not-yet-built
     database so the "nothing ingested yet" experience still works.
     """
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(db_path, read_only=Path(db_path).exists())
     return backend
 
@@ -397,11 +397,11 @@ class DocGraphCommands(CliTopCommand):
             ] = False,
         ) -> None:
             """Delete all documents, folders, and sections from the graph (keeps the database file)."""
-            from genai_graph.kg.backend import KuzuBackend
+            from genai_graph.kg.backend import LadybugBackend
             from genai_graph.kg.document_graph.ingest import drop_document_graph
 
             db_path = _resolve_db_path(db_path, profile=profile)
-            backend = KuzuBackend()
+            backend = LadybugBackend()
             backend.connect(db_path)
 
             if not yes:

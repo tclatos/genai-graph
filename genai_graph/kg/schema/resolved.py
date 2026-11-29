@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from genai_graph.kg.schema._helpers import (
     _collect_used_enums,
     _get_field_description,
-    _get_kuzu_type_for_field,
+    _get_ladybug_type_for_field,
     _get_node_description,
     _get_relation_properties,
     _humanize_type_compact,
@@ -44,7 +44,8 @@ class ResolvedField(BaseModel):
 
     name: str
     type_human: str
-    type_kuzu: str
+    type_ladybug: str = ""
+    type_kuzu: str = ""
     description: str = ""
     indexed: bool = False
     embedded: bool = False
@@ -68,7 +69,8 @@ class ResolvedRelationProperty(BaseModel):
 
     name: str
     type_human: str
-    type_kuzu: str
+    type_ladybug: str = ""
+    type_kuzu: str = ""
     description: str = ""
 
 
@@ -195,7 +197,7 @@ class ResolvedSchema(BaseModel):
                 if "ForwardRef" in type_human:
                     continue
 
-                type_kuzu = _get_kuzu_type_for_field(field_info.annotation)
+                type_ladybug = _get_ladybug_type_for_field(field_info.annotation)
                 field_desc = _get_field_description(node.node_class, field_name, field_info, baml_docs)
 
                 # Check for embedded struct
@@ -207,11 +209,13 @@ class ResolvedSchema(BaseModel):
 
                 if embedded_cls:
                     for sub_name, sub_info in getattr(embedded_cls, "model_fields", {}).items():
+                        sub_lb_type = _get_ladybug_type_for_field(sub_info.annotation)
                         fields_out.append(
                             ResolvedField(
                                 name=f"{field_name}.{sub_name}",
                                 type_human=_humanize_type_compact(sub_info.annotation),
-                                type_kuzu=_get_kuzu_type_for_field(sub_info.annotation),
+                                type_ladybug=sub_lb_type,
+                                type_kuzu=sub_lb_type,
                                 description=_get_field_description(embedded_cls, sub_name, sub_info, baml_docs),
                                 indexed=False,
                                 embedded=True,
@@ -224,7 +228,8 @@ class ResolvedSchema(BaseModel):
                         ResolvedField(
                             name=field_name,
                             type_human=type_human,
-                            type_kuzu=type_kuzu,
+                            type_ladybug=type_ladybug,
+                            type_kuzu=type_ladybug,
                             description=field_desc,
                             indexed=field_name in indexed_field_names,
                             embedded=False,
@@ -253,12 +258,13 @@ class ResolvedSchema(BaseModel):
             for prop_name, prop_type_human, prop_desc in _get_relation_properties(rel.to_node.node_class, baml_docs):
                 raw_field = f"p_{prop_name}_"
                 fi = getattr(rel.to_node.node_class, "model_fields", {}).get(raw_field)
-                prop_type_kuzu = _get_kuzu_type_for_field(fi.annotation) if fi else "STRING"
+                prop_type_ladybug = _get_ladybug_type_for_field(fi.annotation) if fi else "STRING"
                 props_out.append(
                     ResolvedRelationProperty(
                         name=prop_name,
                         type_human=prop_type_human,
-                        type_kuzu=prop_type_kuzu,
+                        type_ladybug=prop_type_ladybug,
+                        type_kuzu=prop_type_ladybug,
                         description=prop_desc,
                     )
                 )
@@ -460,7 +466,8 @@ class ResolvedSchema(BaseModel):
                     {
                         "name": f.name,
                         "type_human": f.type_human,
-                        "type_kuzu": f.type_kuzu,
+                        "type_ladybug": f.type_ladybug or f.type_kuzu,
+                        "type_kuzu": f.type_kuzu or f.type_ladybug,
                         "description": f.description,
                         "indexed": f.indexed,
                         "embedded": f.embedded,
@@ -485,7 +492,8 @@ class ResolvedSchema(BaseModel):
                     {
                         "name": p.name,
                         "type_human": p.type_human,
-                        "type_kuzu": p.type_kuzu,
+                        "type_ladybug": p.type_ladybug or p.type_kuzu,
+                        "type_kuzu": p.type_kuzu or p.type_ladybug,
                         "description": p.description,
                     }
                     for p in r.properties

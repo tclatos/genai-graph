@@ -8,7 +8,7 @@ Concurrency model
 -----------------
 Documents are summarized concurrently across ``workers`` threads that share a
 single Ladybug ``Database`` (each thread its own ``Connection``) — see
-``genai_graph.kg.parallel.SharedKuzuParallel``. Ladybug is embedded: only one
+``genai_graph.kg.parallel.SharedLadybugParallel``. Ladybug is embedded: only one
 read-write ``Database`` may exist per file in a process, but multiple
 ``Connection``s from that one ``Database`` issue concurrent read and write
 transactions safely as long as they touch disjoint rows, which per-document

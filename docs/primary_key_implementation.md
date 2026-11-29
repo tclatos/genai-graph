@@ -6,7 +6,7 @@ behaviour at ingest time.
 
 ## `key_from` Options
 
-1. **`"AUTO_ID"`** (default): Uses Kuzu's SERIAL type for auto-incrementing integer IDs
+1. **`"AUTO_ID"`** (default): Uses Ladybug's SERIAL type for auto-incrementing integer IDs
 2. **Field name (string)**: Uses an existing model field as the PRIMARY KEY
 3. **Callable/Lambda**: Computes a custom key value dynamically
 
@@ -89,11 +89,11 @@ The `create_schema()` function generates appropriate CREATE NODE TABLE statement
 ```python
 if key_from == "AUTO_ID":
     # Add SERIAL field
-    kuzu_fields.append("id SERIAL")
+    ladybug_fields.append("id SERIAL")
     primary_key_clause = "PRIMARY KEY(id)"
 elif callable(key_from):
     # Add computed key field
-    kuzu_fields.append("id STRING")
+    ladybug_fields.append("id STRING")
     primary_key_clause = "PRIMARY KEY(id)"
 else:
     # Use existing field as PRIMARY KEY
@@ -196,7 +196,7 @@ All tests verify:
 1. **Flexibility**: Support for SERIAL, custom fields, computed keys, and conditional keys
 2. **Simplicity**: Single parameter (`key_from`) replaces multiple concepts
 3. **Consistency**: Follows same pattern as `name_from`
-4. **Correctness**: Proper PRIMARY KEY constraints in Kuzu database
+4. **Correctness**: Proper PRIMARY KEY constraints in Ladybug database
 5. **Deduplication**: Natural deduplication on custom keys (e.g., CRM IDs)
 6. **Unicode safety**: Automatic normalisation prevents duplicate nodes from encoding differences
 

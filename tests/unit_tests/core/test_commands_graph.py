@@ -10,7 +10,7 @@ import typer
 from typer.testing import CliRunner
 
 from genai_graph.core.commands_graph import GraphCommands, resolve_graph_db_path
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 
 
 def _cli_app() -> typer.Typer:
@@ -21,7 +21,7 @@ def _cli_app() -> typer.Typer:
 
 @pytest.fixture
 def sample_graph_db(temp_db_path: str) -> str:
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(temp_db_path)
     backend.execute("CREATE NODE TABLE Item(id INT64, title STRING, PRIMARY KEY(id))")
     backend.execute("CREATE (i:Item {id: 1, title: 'Test Item'})")
@@ -147,7 +147,7 @@ def test_cli_graph_schema(sample_graph_db: str, tmp_path: Path) -> None:
 
 
 def test_cli_graph_schema_with_relationships(temp_db_path: str, tmp_path: Path) -> None:
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(temp_db_path)
     backend.execute("CREATE NODE TABLE Document(id INT64, title STRING, PRIMARY KEY(id))")
     backend.execute("CREATE NODE TABLE Section(id INT64, heading STRING, PRIMARY KEY(id))")
@@ -195,6 +195,7 @@ def test_cli_graph_schema_from_json(tmp_path: Path) -> None:
                     {
                         "name": "id",
                         "type_human": "STRING",
+                        "type_ladybug": "STRING",
                         "type_kuzu": "STRING",
                         "description": "",
                         "indexed": True,

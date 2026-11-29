@@ -3,7 +3,7 @@
 The main ``create_kg_flow`` is structured as a DAG:
 
 1. **Config resolution** — resolve KG profile, detect imports.
-2. **Backend init** — create or delete the Kuzu database.
+2. **Backend init** — create or delete the Ladybug database.
 3. **Import phase** — for each import dependency (topologically sorted),
    ensure its parquet exists, create its schema, and load data.
 4. **Schema phase** — load factories and create schemas for all bundles.
@@ -42,7 +42,7 @@ from genai_graph.orchestration.tasks import (
     summarize_warnings_task,
 )
 
-# Kuzu is an embedded database; we must avoid multi-process execution.
+# Ladybug is an embedded database; we must avoid multi-process execution.
 # A thread pool with workers > 1 allows parallel export tasks while
 # ingestion tasks remain serial (submitted one at a time in the flow).
 _DEFAULT_MAX_WORKERS = 4
@@ -61,7 +61,7 @@ def create_kg_flow(
 
     1. Optional backend deletion (fresh start).
     2. Resolve KG configuration and build import dependency graph.
-    3. Initialize graph backend (Kuzu).
+    3. Initialize graph backend (Ladybug).
     4. Import phase — process each import dependency as a distinct task.
        Smart cache validation checks fingerprints before rebuilding.
     5. Schema phase — load factories and create schemas (Pass 1).
@@ -266,7 +266,7 @@ def _run_export_phase(
 ) -> None:
     """Run all export tasks concurrently.
 
-    Export tasks are read-only (they don't mutate the Kuzu DB or shared
+    Export tasks are read-only (they don't mutate the Ladybug DB or shared
     state), so they can safely run in parallel when ``max_workers > 1``.
     We submit them all, then collect results to ensure any exceptions
     are captured.

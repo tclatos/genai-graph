@@ -28,7 +28,7 @@ From `lightrag/operate.py`, `lightrag/lightrag.py`, and the EMNLP paper:
 1. **Chunking** — fixed token windows, default 1200 tokens with 100 overlap (optional recursive/semantic/paragraph splitters).
 2. **Per-chunk LLM extraction** — one prompt per chunk extracts entities (`name`, `type`, `description`) and relations (`source`, `target`, `description`, `keywords`). Default output format is a custom delimiter protocol (`<|#|>` separated tuples), JSON mode optional. Followed by an optional **gleaning** round (`max_gleaning=1` default): a second call asking "what did you miss?". Caps: ≤100 records and ≤40 entities per response, entity names truncated at 256 chars.
 3. **Merge** — entities deduplicated by normalized (lowercased) name; on merge, the list of descriptions is **re-summarized by LLM** using a map-reduce scheme (`_handle_entity_relation_summary`), gated by `force_llm_summary_on_merge`. Source chunk ids are accumulated per entity, capped.
-4. **Indexing** — three vector stores: entities (name+description), relations (description), chunks. Graph in NetworkX/Neo4j/Kuzu, KV store for chunks.
+4. **Indexing** — three vector stores: entities (name+description), relations (description), chunks. Graph in NetworkX/Neo4j/Ladybug, KV store for chunks.
 5. **Retrieval** — dual-level: an LLM first converts the query into low-level (entity-specific) and high-level (topic) keywords; vector search over entity/relation descriptions; graph expansion to neighbor chunks; optional reranker. Query modes: naive / local / global / hybrid / mix.
 
 Two details worth noting as validation for us: recent LightRAG **injects the chunk's heading path as "Section Context"** into the extraction prompt (`entity_extraction_section_context`) — i.e., they are retrofitting the structural context we already have natively. And the codebase carries an entire module (`fix_tuple_delimiter_corruption`) to repair their delimiter format's failure modes — a whole bug class that structured output eliminates.
@@ -49,7 +49,7 @@ NanoIndex builds a TOC tree (like our docgraph) **plus an entity graph**, and �
 
 **Where the idea is right:**
 
-- The missing pieces are small and we own all the hard parts already: chunking (`chunker.py`), LLM call infrastructure with batching/retries/warnings (`summarize.py`), hybrid search (`retrieval.py`), idempotent merge primitives (`merge_nodes_batch` / `merge_relationships_batch`), per-section provenance with exact line ranges, parallel workers over a shared DB (`SharedKuzuParallel`).
+- The missing pieces are small and we own all the hard parts already: chunking (`chunker.py`), LLM call infrastructure with batching/retries/warnings (`summarize.py`), hybrid search (`retrieval.py`), idempotent merge primitives (`merge_nodes_batch` / `merge_relationships_batch`), per-section provenance with exact line ranges, parallel workers over a shared DB (`SharedLadybugParallel`).
 - BAML is a strictly better extraction substrate than LightRAG's delimiter protocol: typed schemas, server-side structured output, retries, no corruption-repair module.
 - Section-based extraction beats LightRAG's blind 1200-token windows: our chunks carry heading context, language detection, and table handling for free.
 
@@ -66,13 +66,13 @@ NanoIndex builds a TOC tree (like our docgraph) **plus an entity graph**, and �
 ## 5. Alternatives considered
 
 ### A. Standalone `KgFactory` reading Markdown files (a "LightRagFactory" à la `MarkdownBamlFactory`)
-The literal "new graph factory" reading. **Rejected as the engine.** A factory loads *source data* and extracts; entity extraction over the docgraph is a *derived index over already-ingested content*. A markdown-reading factory would re-parse files, re-chunk them (diverging from `SectionChunk`), and collapse provenance to document level (like `DocumentMixin`'s `MENTIONS` Document→entity), losing section/chunk granularity that is the whole point. It also can't reuse `SharedKuzuParallel` or section-level caching.
+The literal "new graph factory" reading. **Rejected as the engine.** A factory loads *source data* and extracts; entity extraction over the docgraph is a *derived index over already-ingested content*. A markdown-reading factory would re-parse files, re-chunk them (diverging from `SectionChunk`), and collapse provenance to document level (like `DocumentMixin`'s `MENTIONS` Document→entity), losing section/chunk granularity that is the whole point. It also can't reuse `SharedLadybugParallel` or section-level caching.
 
 ### B. During-ingest extraction (`EntityExtractionConfig` beside `RetrievalConfig` in `ingest_document_graph`)
 Consistent with how retrieval augments the build, and the ingest phases (parallel embed → serial merge) already have the right shape. **Rejected as default** because it couples an expensive LLM pass to structural ingest: `--force` rebuilds would re-pay extraction (cache mitigates but complicates), and you cannot run it on existing SOA graphs without a rebuild. Keep as a *wiring option* later (build workflow chains it after ingest), not as the home.
 
 ### C. Post-pass over the built docgraph, mirroring `summarize_graph` — **RECOMMENDED**
-`extract_entities_graph(db_path, config, force, dry_run, workers)` + `cli docgraph extract-entities`. Reads `MarkdownSection` rows (chunking long ones with `chunk_section_text`), parallel LLM fan-out with per-section caching, serial merge into `Entity` tables. This inherits the entire `summarize.py` pattern: config model, batching, retry-on-length-limit, warnings accumulation, `SharedKuzuParallel` (with the serial-merge caveat in §6.3), incremental skip of already-extracted sections. It runs on today's SOA graphs with zero rebuild, and `cli docgraph build --entities` can chain it for one-command UX.
+`extract_entities_graph(db_path, config, force, dry_run, workers)` + `cli docgraph extract-entities`. Reads `MarkdownSection` rows (chunking long ones with `chunk_section_text`), parallel LLM fan-out with per-section caching, serial merge into `Entity` tables. This inherits the entire `summarize.py` pattern: config model, batching, retry-on-length-limit, warnings accumulation, `SharedLadybugParallel` (with the serial-merge caveat in §6.3), incremental skip of already-extracted sections. It runs on today's SOA graphs with zero rebuild, and `cli docgraph build --entities` can chain it for one-command UX.
 
 ### D. Piggyback on the existing outline/summarize calls (the NanoIndex fast path)
 Zero additional LLM calls: extend `DocumentOutline`/`DocumentIndex` with entity lists per section. **Not recommended as the primary mechanism.** The outline call is already output-budget-constrained (`output_budget_tokens`, brevity enforced three times over); adding 40 entities + relations per section would either starve it or degrade summary quality (task interference). It also only covers sections the outline pass covers, with table content truncated. Where it *is* interesting: a cheap entity-*index* mode (names + types only, no descriptions/relations) for cost-sensitive builds — a future `entity_source: piggyback | dedicated` config, evaluated separately.
@@ -113,7 +113,7 @@ RELATED     = GraphRelation(Entity → Entity,           # properties: rel_type,
 
 Retrieval: HNSW on `Entity.description` embedding (same mechanism as `SectionChunk.chunk_embedding`) + FTS over `Entity(name, description)` via the existing `CREATE_FTS_INDEX` path with language-aware stemmer/stopwords.
 
-⚠️ Integration detail to verify in phase 1: `DocumentMixin.get_document_schema_elements()` already emits a `MENTIONS` relation (Document→root entity) for the BAML factories. Kuzu distinguishes relationship tables by endpoint pair, but the schema registry's relation merging must be checked for same-name collisions; if it objects, name ours `SECTION_MENTIONS` (or rename the mixin's).
+⚠️ Integration detail to verify in phase 1: `DocumentMixin.get_document_schema_elements()` already emits a `MENTIONS` relation (Document→root entity) for the BAML factories. Ladybug distinguishes relationship tables by endpoint pair, but the schema registry's relation merging must be checked for same-name collisions; if it objects, name ours `SECTION_MENTIONS` (or rename the mixin's).
 
 ### 6.2 Extraction (BAML)
 
@@ -142,7 +142,7 @@ flowchart LR
   E --> F["Indexes: HNSW + FTS on Entity"]
 ```
 
-- **Phase 1 parallel, Phase 2 serial** — same split as ingest's embed/merge phases. This is not cosmetic: concurrent workers merging the *same* entity (two documents mentioning Acme) would violate the disjoint-row constraint that `SharedKuzuParallel` relies on (see `summarize.py`'s dedup-by-markdown_hash comment). LLM calls are the slow part and parallelize freely; entity merges are fast local Arrow writes.
+- **Phase 1 parallel, Phase 2 serial** — same split as ingest's embed/merge phases. This is not cosmetic: concurrent workers merging the *same* entity (two documents mentioning Acme) would violate the disjoint-row constraint that `SharedLadybugParallel` relies on (see `summarize.py`'s dedup-by-markdown_hash comment). LLM calls are the slow part and parallelize freely; entity merges are fast local Arrow writes.
 - **Incremental by construction:** re-running extracts only sections without `MENTIONS` edges (or with `--force`). New documents extend the corpus graph; entity identity is corpus-global by `normalized_name` — this is what makes it cross-document rather than per-document.
 - Config: `EntityExtractionConfig(BaseModel)` — llm id (default from `kg_build.llms`), `entity_types`, `min_section_tokens`, `max_section_tokens`, `max_output_tokens`, `workers`, description budget, thresholds. CLI: `cli docgraph extract-entities [--llm …] [--types …] [--force] [--dry-run]`, plus a `--entities` flag on `docgraph build` chaining the pass.
 

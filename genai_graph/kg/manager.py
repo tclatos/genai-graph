@@ -325,7 +325,7 @@ class KgManager(BaseModel):
 
     @property
     def db_path(self) -> Path:
-        """Path to the Kuzu database file for this KG."""
+        """Path to the Ladybug database file for this KG."""
         if self._db_path is None:
             self._db_path = self.base_path / f"{self.profile}-{self.tag}.db"
         return self._db_path

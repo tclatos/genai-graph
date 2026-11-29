@@ -38,7 +38,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from genai_graph.kg.backend import KgBackend
-from genai_graph.kg.parallel import SharedKuzuParallel
+from genai_graph.kg.parallel import SharedLadybugParallel
 from genai_graph.kg.query.document_graph_tools import (
     apply_document_summary,
     apply_section_summaries,
@@ -642,7 +642,7 @@ def summarize_document(
 
 
 def _summarize_hashes(
-    parallel: SharedKuzuParallel,
+    parallel: SharedLadybugParallel,
     target_hashes: list[str],
     hash_to_filename: dict[str, str],
     config: SummarizationConfig,
@@ -656,7 +656,7 @@ def _summarize_hashes(
     Each worker borrows a backend from *parallel* and summarizes one document, so
     the slow LLM calls overlap while the fast graph writes stay on disjoint rows
     (every `content_hash` is summarized exactly once). Per-document failures are
-    returned by `SharedKuzuParallel.map` as `Exception` values and folded into
+    returned by `SharedLadybugParallel.map` as `Exception` values and folded into
     `documents_failed`/`warnings`, never aborting the whole run.
     """
     result = result or SummarizeGraphResult()
@@ -708,7 +708,7 @@ def summarize_graph(
     Ladybug ``Database`` (each with its own ``Connection``). Ladybug only allows a
     single read-write ``Database`` per file in a process, so the fan-out shares it
     rather than opening one per worker; concurrent writes require
-    ``enable_multi_writes=True`` (set by ``SharedKuzuParallel``) and must touch
+    ``enable_multi_writes=True`` (set by ``SharedLadybugParallel``) and must touch
     disjoint rows, which is why each ``content_hash`` is summarized exactly once.
 
     Args:
@@ -723,7 +723,7 @@ def summarize_graph(
         `SummarizeGraphResult` aggregating per-document outcomes.
     """
     config = config or SummarizationConfig()
-    with SharedKuzuParallel(db_path, max_workers=workers) as parallel:
+    with SharedLadybugParallel(db_path, max_workers=workers) as parallel:
         docs = list_documents(parallel.primary, folder_id=folder_id)
         # Dedupe by content_hash: documents sharing content share the same
         # MarkdownSection/Document rows, so summarizing them concurrently would
@@ -771,7 +771,7 @@ def summarize_documents(
     """
     config = config or SummarizationConfig()
     result = SummarizeGraphResult()
-    with SharedKuzuParallel(db_path, max_workers=workers) as parallel:
+    with SharedLadybugParallel(db_path, max_workers=workers) as parallel:
         hash_to_filename: dict[str, str] = {}
         target_hashes: list[str] = []
         for ref in document_ids:

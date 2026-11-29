@@ -128,7 +128,7 @@ def generate_dag_html(
 
     Args:
         connection: Object exposing an execute() method (e.g. KgBackend or
-            kuzu.Connection) connected to a database.
+            ladybug.Connection) connected to a database.
         destination_file_path: Optional path to write the HTML file. If omitted,
             the file will be saved as "dag_visualization.html" in the user's home directory.
         node_configs: Optional list of node configurations (legacy or new format)

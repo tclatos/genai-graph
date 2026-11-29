@@ -6,54 +6,54 @@ from pydantic import BaseModel
 
 from genai_graph.kg.ingest.extract import (
     TypedNull,
-    _get_kuzu_type,
+    _get_ladybug_type,
     _normalize_embedded_dict,
     get_field_by_path,
 )
 
 
-class TestGetKuzuType:
+class TestGetLadybugType:
     def test_none_annotation(self) -> None:
-        assert _get_kuzu_type(None) == "STRING"
+        assert _get_ladybug_type(None) == "STRING"
 
     def test_str(self) -> None:
-        assert _get_kuzu_type(str) == "STRING"
+        assert _get_ladybug_type(str) == "STRING"
 
     def test_int(self) -> None:
-        assert _get_kuzu_type(int) == "INT64"
+        assert _get_ladybug_type(int) == "INT64"
 
     def test_float(self) -> None:
-        assert _get_kuzu_type(float) == "DOUBLE"
+        assert _get_ladybug_type(float) == "DOUBLE"
 
     def test_optional_unwrapping(self) -> None:
-        assert _get_kuzu_type(int | None) == "INT64"
-        assert _get_kuzu_type(None | str) == "STRING"
+        assert _get_ladybug_type(int | None) == "INT64"
+        assert _get_ladybug_type(None | str) == "STRING"
 
     def test_list_of_str(self) -> None:
-        assert _get_kuzu_type(list[str]) == "STRING[]"
+        assert _get_ladybug_type(list[str]) == "STRING[]"
 
     def test_list_of_float(self) -> None:
-        assert _get_kuzu_type(list[float]) == "FLOAT[]"
+        assert _get_ladybug_type(list[float]) == "FLOAT[]"
 
     def test_optional_list(self) -> None:
-        assert _get_kuzu_type(list[str] | None) == "STRING[]"
-        assert _get_kuzu_type(list[float] | None) == "FLOAT[]"
+        assert _get_ladybug_type(list[str] | None) == "STRING[]"
+        assert _get_ladybug_type(list[float] | None) == "FLOAT[]"
 
     def test_typing_union(self) -> None:
         from typing import Optional, Union
 
-        assert _get_kuzu_type(Optional[int]) == "INT64"  # noqa: UP045
-        assert _get_kuzu_type(Union[str, None]) == "STRING"  # noqa: UP007
+        assert _get_ladybug_type(Optional[int]) == "INT64"  # noqa: UP045
+        assert _get_ladybug_type(Union[str, None]) == "STRING"  # noqa: UP007
 
     def test_unknown_type_falls_back_to_string(self) -> None:
         class Custom:
             pass
 
-        assert _get_kuzu_type(Custom) == "STRING"
+        assert _get_ladybug_type(Custom) == "STRING"
 
 
 class TestTypedNull:
-    def test_repr_is_kuzu_cast(self) -> None:
+    def test_repr_is_ladybug_cast(self) -> None:
         assert repr(TypedNull("DOUBLE")) == "CAST(NULL AS DOUBLE)"
 
     def test_type_name_stored(self) -> None:
@@ -108,7 +108,7 @@ class _Embedded(BaseModel):
 class TestNormalizeEmbeddedDict:
     def test_all_fields_present_with_typed_nulls(self) -> None:
         result = _normalize_embedded_dict({}, _Embedded)
-        # Missing optional numeric fields become TypedNull so Kuzu gets complete STRUCTs
+        # Missing optional numeric fields become TypedNull so Ladybug gets complete STRUCTs
         assert isinstance(result["count"], TypedNull)
         assert result["count"].type_name == "INT64"
         assert isinstance(result["ratio"], TypedNull)

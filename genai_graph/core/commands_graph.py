@@ -20,7 +20,7 @@ from genai_tk.main.cli import CliTopCommand
 from rich.console import Console
 from rich.table import Table
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 
 console = Console()
 
@@ -157,7 +157,7 @@ class GraphCommands(CliTopCommand):
             console.print(f"[dim]Connecting to database: {resolved_db}[/dim]")
             console.print(f"[dim]Visualization query: {effective_query}[/dim]")
 
-            backend = KuzuBackend()
+            backend = LadybugBackend()
             backend.connect(resolved_db, read_only=True)
 
             try:
@@ -284,7 +284,7 @@ class GraphCommands(CliTopCommand):
                 # 3. Live database introspection
                 if schema_data is None:
                     console.print(f"[dim]Introspecting schema from database: {resolved_db}[/dim]")
-                    backend = KuzuBackend()
+                    backend = LadybugBackend()
                     backend.connect(resolved_db, read_only=True)
                     try:
                         schema_data = introspect_schema_data(backend, graph_name=db_file.stem)
@@ -369,7 +369,7 @@ class GraphCommands(CliTopCommand):
                     console.print("[red]Error: --query is required when using --batch mode.[/red]")
                     raise typer.Exit(1)
 
-                backend = KuzuBackend()
+                backend = LadybugBackend()
                 backend.connect(resolved_db, read_only=read_only)
                 try:
                     from genai_graph.ui.textual.apps.cypher_tui import format_graph_df

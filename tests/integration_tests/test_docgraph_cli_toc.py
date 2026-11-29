@@ -15,7 +15,7 @@ import yaml
 from typer.testing import CliRunner
 
 from genai_graph.core.commands_docgraph import DocGraphCommands
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import ingest_document_graph
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
 
@@ -36,14 +36,14 @@ def _cli_app() -> typer.Typer:
 @pytest.fixture
 def ingested_db(temp_db_path: str, tmp_path: Path) -> str:
     (tmp_path / "a.md").write_text(DOC, encoding="utf-8")
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(temp_db_path)
     ingest_document_graph(backend, DocumentGraphFactory(sources=[str(tmp_path)]))
     return temp_db_path
 
 
 def _folder_id(db_path: str) -> str:
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(db_path)
     df = backend.execute_get_as_df("MATCH (f:Folder) RETURN f.folder_id AS id LIMIT 1", union=False)
     return str(df["id"].iloc[0])

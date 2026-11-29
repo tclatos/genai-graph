@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.ingest import create_schema
 from genai_graph.kg.schema import GraphNode, GraphSchema
 
@@ -17,7 +17,7 @@ from genai_graph.kg.schema import GraphNode, GraphSchema
 class TestSchemaCreation:
     """Test end-to-end schema creation with embedded structs."""
 
-    def test_struct_types_in_database(self, graph_backend: KuzuBackend) -> None:
+    def test_struct_types_in_database(self, graph_backend: LadybugBackend) -> None:
         """Test that embedded structs are created as STRUCT types in the database.
 
         This is a regression test for the bug where financials and competition
@@ -86,7 +86,7 @@ class TestSchemaCreation:
         assert "competitive_position STRING" in competition_field["type"]
         assert "differentiators STRING[]" in competition_field["type"]
 
-    def test_optional_embedded_structs(self, graph_backend: KuzuBackend) -> None:
+    def test_optional_embedded_structs(self, graph_backend: LadybugBackend) -> None:
         """Test that Optional embedded structs are correctly handled."""
 
         class Address(BaseModel):
@@ -132,7 +132,7 @@ class TestSchemaCreation:
         assert "city STRING" in address_field["type"]
         assert "country STRING" in address_field["type"]
 
-    def test_nested_struct_types(self, graph_backend: KuzuBackend) -> None:
+    def test_nested_struct_types(self, graph_backend: LadybugBackend) -> None:
         """Test various data types within embedded structs."""
 
         class Metrics(BaseModel):

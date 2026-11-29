@@ -7,7 +7,7 @@ underlying behavior.
 The tasks are designed as DAG building blocks:
 
 - ``resolve_config_task`` — resolve KG profile name and load config
-- ``initialize_backend_task`` — create graph backend (Kuzu)
+- ``initialize_backend_task`` — create graph backend (Ladybug)
 - ``load_factories_task`` — instantiate factory objects from config
 - ``create_schema_task`` — create graph schema for all bundles (Pass 1)
 - ``create_bundle_schema_task`` — create schema for a single bundle
@@ -161,7 +161,7 @@ def create_schema_task(bundles: list[GraphBundle], backend: KgBackend) -> list[G
     """Create graph schema for all loaded subgraphs (Pass 1).
 
     Iterates over bundles in order, registering factories and creating
-    their Kuzu schema.  Returns the bundles with ``schema_obj`` populated.
+    their Ladybug schema.  Returns the bundles with ``schema_obj`` populated.
     """
     manager = get_kg_manager()
 
@@ -654,7 +654,7 @@ def compute_similarities_task(bundles: list[GraphBundle], backend: KgBackend) ->
     Args:
         bundles: List of GraphBundles; only those whose factory is a
             :class:`~genai_graph.kg.factories.SimilarityFactory` are processed.
-        backend: Active KgBackend (must be KuzuBackend for similarity queries).
+        backend: Active KgBackend (must be LadybugBackend for similarity queries).
 
     Returns:
         List of :class:`~genai_graph.kg.factories.SimilarityResult` objects,
@@ -740,7 +740,7 @@ def create_vector_indexes_task(bundles: list[GraphBundle], backend: KgBackend) -
 
     Args:
         bundles: List of GraphBundles with node configurations
-        backend: KgBackend instance (Kuzu)
+        backend: KgBackend instance (Ladybug)
     """
     log = _get_prefect_logger_or_default()
 
@@ -748,10 +748,10 @@ def create_vector_indexes_task(bundles: list[GraphBundle], backend: KgBackend) -
         log.warning("Backend does not support vector indexes, skipping")
         return
 
-    from genai_graph.kg.backend import KuzuBackend
+    from genai_graph.kg.backend import LadybugBackend
 
-    if not isinstance(backend, KuzuBackend):
-        log.debug("Skipping vector index creation for non-Kuzu backend")
+    if not isinstance(backend, LadybugBackend):
+        log.debug("Skipping vector index creation for non-Ladybug backend")
         return
 
     index_count = 0
@@ -791,7 +791,7 @@ def create_vector_indexes_task(bundles: list[GraphBundle], backend: KgBackend) -
 def drop_vector_indexes_task(bundles: list[GraphBundle], backend: KgBackend) -> None:
     """Drop all HNSW vector indexes before re-ingestion.
 
-    Ladybug (Kuzu) forbids updating a vector property in-place when it is
+    Ladybug forbids updating a vector property in-place when it is
     covered by a HNSW index ("Cannot set property vec in table embeddings …").
     Dropping indexes here before the MERGE pass and recreating them afterwards
     via :func:`create_vector_indexes_task` is the recommended workaround.
@@ -802,10 +802,10 @@ def drop_vector_indexes_task(bundles: list[GraphBundle], backend: KgBackend) -> 
     """
     log = _get_prefect_logger_or_default()
 
-    from genai_graph.kg.backend import KuzuBackend
+    from genai_graph.kg.backend import LadybugBackend
 
-    if not isinstance(backend, KuzuBackend):
-        log.debug("Skipping vector index drop for non-Kuzu backend")
+    if not isinstance(backend, LadybugBackend):
+        log.debug("Skipping vector index drop for non-Ladybug backend")
         return
 
     drop_count = 0

@@ -132,8 +132,8 @@ class TestPkFieldFor:
 
 
 class TestComputeSimilaritiesGuard:
-    def test_non_kuzu_backend_returns_empty_result(self) -> None:
-        """Non-KuzuBackend backends are skipped with a warning (real Neo4jBackend, no mock)."""
+    def test_non_ladybug_backend_returns_empty_result(self) -> None:
+        """Non-LadybugBackend backends are skipped with a warning (real Neo4jBackend, no mock)."""
         from genai_graph.kg.backend import Neo4jBackend
 
         matcher = _make_matcher()

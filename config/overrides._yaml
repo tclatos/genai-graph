@@ -65,15 +65,15 @@ ekg_local:
       path: postgresql://${oc.env:POSTGRES_USER,unknown_user}:${oc.env:POSTGRES_PASSWORD,password}@localhost:5432/ekg
 
   graph_db:
-    kuzu_local: &kuzu_local
-      type: kuzu
-      path: ${paths.kg_outputs}/default/kuzu/ekg_database.db
+    ladybug_local: &ladybug_local
+      type: ladybug
+      path: ${paths.kg_outputs}/default/ladybug/ekg_database.db
     neo4j_local: &neo4j_local
       type: neo4j
       path: neo4j://localhost
       username : tcl
       password: ${oc.env:NEO4_PASSWORD, null}
-    default: *kuzu_local
+    default: *ladybug_local
 
   structured:
 

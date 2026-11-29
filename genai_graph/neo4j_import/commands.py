@@ -1,7 +1,7 @@
 """CLI commands for Neo4j to Ladybug import.
 
 This module provides the ``neo4j`` top-level command for importing Neo4j JSONL exports
-into Ladybug graph database (Kuzu-compatible, maintained fork).
+into Ladybug graph database.
 """
 
 from __future__ import annotations
@@ -21,10 +21,10 @@ console = Console()
 
 
 class Neo4jCommands(CliTopCommand):
-    """Commands for importing Neo4j exports into Ladybug (Kuzu-compatible)."""
+    """Commands for importing Neo4j exports into Ladybug."""
 
     def get_description(self) -> tuple[str, str]:
-        return "neo4j", "Neo4j to Ladybug import commands (Ladybug is a maintained fork of Kuzu)."
+        return "neo4j", "Neo4j to Ladybug import commands."
 
     def register_sub_commands(self, cli_app: typer.Typer) -> None:
         """Register ``neo4j`` subcommands on the given Typer application."""
@@ -55,7 +55,7 @@ class Neo4jCommands(CliTopCommand):
 
             Reads the JSONL file, extracts all node labels, relationship types,
             and their properties, then generates CREATE NODE TABLE and CREATE REL TABLE
-            statements for Ladybug (Kuzu-compatible).
+            statements for Ladybug.
 
             Examples:
                 ```bash
@@ -94,19 +94,19 @@ class Neo4jCommands(CliTopCommand):
                 analyzer.print_summary()
 
             # Generate schema statements
-            statements = analyzer.generate_kuzu_schema()
+            statements = analyzer.generate_ladybug_schema()
 
             if output_schema:
                 resolved_output_schema = resolve_config_path(output_schema)
                 output_path = Path(resolved_output_schema)
                 with output_path.open("w", encoding="utf-8") as f:
-                    f.write("-- Kuzu schema generated from Neo4j JSONL export\n")
+                    f.write("-- Ladybug schema generated from Neo4j JSONL export\n")
                     f.write(f"-- Source: {jsonl_file}\n\n")
                     for stmt in statements:
                         f.write(stmt + "\n\n")
                 console.print(f"[green]✓ Schema written to: {output_schema}[/green]")
             else:
-                console.print("\n[bold]Generated Kuzu Schema:[/bold]\n")
+                console.print("\n[bold]Generated Ladybug Schema:[/bold]\n")
                 for stmt in statements:
                     console.print(stmt)
                     console.print()
@@ -138,7 +138,7 @@ class Neo4jCommands(CliTopCommand):
             """
             from genai_tk.config_mgmt.file_patterns import resolve_config_path
 
-            from genai_graph.neo4j_import.converter import Neo4jToKuzuConverter
+            from genai_graph.neo4j_import.converter import Neo4jToLadybugConverter
 
             # Resolve YAML config variables in paths
             resolved_jsonl_file = resolve_config_path(jsonl_file)
@@ -160,7 +160,7 @@ class Neo4jCommands(CliTopCommand):
             if resolved_output_dir != output_dir:
                 console.print(f"[dim](Resolved to: {resolved_output_dir})[/dim]")
 
-            converter = Neo4jToKuzuConverter(jsonl_path)
+            converter = Neo4jToLadybugConverter(jsonl_path)
             stats = converter.convert(output_path)
 
             console.print("\n[green]✓ Conversion complete[/green]")
@@ -290,7 +290,7 @@ class Neo4jCommands(CliTopCommand):
             console.print(table)
 
         @cli_app.command("import")
-        def import_to_kuzu(
+        def import_to_ladybug(
             jsonl_file: Annotated[
                 str,
                 typer.Argument(help="Path to Neo4j JSONL export file."),
@@ -300,7 +300,7 @@ class Neo4jCommands(CliTopCommand):
                 typer.Option(
                     "--db",
                     "-d",
-                    help="Path for Kuzu database. Defaults to config path.",
+                    help="Path for Ladybug database. Defaults to config path.",
                 ),
             ] = None,
             json_dir: Annotated[
@@ -320,12 +320,12 @@ class Neo4jCommands(CliTopCommand):
                 ),
             ] = False,
         ) -> None:
-            """Import a Neo4j JSONL export into a Kuzu database.
+            """Import a Neo4j JSONL export into a Ladybug database.
 
             This is the full pipeline that:
             1. Analyzes the JSONL to extract schema
-            2. Converts to Kuzu-compatible JSON files
-            3. Creates the Kuzu database with schema
+            2. Converts to Ladybug-compatible JSON files
+            3. Creates the Ladybug database with schema
             4. Imports all nodes and relationships
 
             Examples:
@@ -334,15 +334,15 @@ class Neo4jCommands(CliTopCommand):
                 cli neo4j import ./export.jsonl
 
                 # Import with custom database path
-                cli neo4j import ./export.jsonl --db ./my_kuzu_db
+                cli neo4j import ./export.jsonl --db ./my_ladybug_db
 
                 # Use config variables
-                cli neo4j import '${paths.stratnav_db}/db.jsonl' --db '${paths.data_root}/kuzu_db'
+                cli neo4j import '${paths.stratnav_db}/db.jsonl' --db '${paths.data_root}/ladybug_db'
                 ```
             """
             from genai_tk.config_mgmt.file_patterns import resolve_config_path
 
-            from genai_graph.neo4j_import.kuzu_manager import import_neo4j_to_kuzu
+            from genai_graph.neo4j_import.ladybug_manager import import_neo4j_to_ladybug
 
             # Resolve YAML config variables in paths
             resolved_jsonl_file = resolve_config_path(jsonl_file)
@@ -361,7 +361,7 @@ class Neo4jCommands(CliTopCommand):
                 # Try graph_db.default first, then fall back to neo4j_import path for backward compatibility
                 db_path = global_config().get("graph_db.default", None)
                 if db_path is None:
-                    db_path = str(global_config().get_dir_path("paths.data_root") / "neo4j_import" / "kuzu_db")
+                    db_path = str(global_config().get_dir_path("paths.data_root") / "neo4j_import" / "ladybug_db")
 
             resolved_db_path = resolve_config_path(db_path)
             db_path_obj = Path(resolved_db_path)
@@ -374,7 +374,7 @@ class Neo4jCommands(CliTopCommand):
 
             console.print(
                 Panel.fit(
-                    f"[bold]Neo4j to Kuzu Import[/bold]\n\n"
+                    f"[bold]Neo4j to Ladybug Import[/bold]\n\n"
                     f"Source: {jsonl_file}\n"
                     f"Database: {db_path}\n"
                     f"Delete existing: {force}",
@@ -383,7 +383,7 @@ class Neo4jCommands(CliTopCommand):
             )
 
             try:
-                result = import_neo4j_to_kuzu(
+                result = import_neo4j_to_ladybug(
                     jsonl_path=jsonl_path,
                     db_path=db_path_obj,
                     json_output_dir=json_dir_obj,
@@ -426,7 +426,7 @@ class Neo4jCommands(CliTopCommand):
                 typer.Option(
                     "--db",
                     "-d",
-                    help="Path to Kuzu database.",
+                    help="Path to Ladybug database.",
                 ),
             ] = None,
             limit: Annotated[
@@ -438,7 +438,7 @@ class Neo4jCommands(CliTopCommand):
                 ),
             ] = 20,
         ) -> None:
-            """Run a Cypher query against the imported Kuzu database.
+            """Run a Cypher query against the imported Ladybug database.
 
             Examples:
                 ```bash
@@ -446,22 +446,22 @@ class Neo4jCommands(CliTopCommand):
                 cli neo4j query "MATCH (n) RETURN n LIMIT 10"
 
                 # Query with custom database path
-                cli neo4j query "MATCH (n) RETURN count(n)" --db ./my_kuzu_db
+                cli neo4j query "MATCH (n) RETURN count(n)" --db ./my_ladybug_db
 
                 # Use config variables
-                cli neo4j query "MATCH (n) RETURN n" --db '${paths.data_root}/kuzu_db'
+                cli neo4j query "MATCH (n) RETURN n" --db '${paths.data_root}/ladybug_db'
                 ```
             """
             from genai_tk.config_mgmt.file_patterns import resolve_config_path
 
-            from genai_graph.neo4j_import.kuzu_manager import KuzuImporter
+            from genai_graph.neo4j_import.ladybug_manager import LadybugImporter
 
             # Get default db path from config if not specified
             if db_path is None:
                 # Try graph_db.default first, then fall back to neo4j_import path for backward compatibility
                 db_path = global_config().get("graph_db.default", None)
                 if db_path is None:
-                    db_path = str(global_config().get_dir_path("paths.data_root") / "neo4j_import" / "kuzu_db")
+                    db_path = str(global_config().get_dir_path("paths.data_root") / "neo4j_import" / "ladybug_db")
 
             resolved_db_path = resolve_config_path(db_path)
             db_path_obj = Path(resolved_db_path)
@@ -474,7 +474,7 @@ class Neo4jCommands(CliTopCommand):
                 )
                 raise typer.Exit(1)
 
-            importer = KuzuImporter(db_path_obj)
+            importer = LadybugImporter(db_path_obj)
             importer.create_database(delete_existing=False)
 
             try:
@@ -514,11 +514,11 @@ class Neo4jCommands(CliTopCommand):
                 typer.Option(
                     "--db",
                     "-d",
-                    help="Path to Kuzu database.",
+                    help="Path to Ladybug database.",
                 ),
             ] = None,
         ) -> None:
-            """Show information about an imported Kuzu database.
+            """Show information about an imported Ladybug database.
 
             Examples:
                 ```bash
@@ -526,22 +526,22 @@ class Neo4jCommands(CliTopCommand):
                 cli neo4j info
 
                 # Show info for custom database path
-                cli neo4j info --db ./my_kuzu_db
+                cli neo4j info --db ./my_ladybug_db
 
                 # Use config variables
-                cli neo4j info --db '${paths.data_root}/kuzu_db'
+                cli neo4j info --db '${paths.data_root}/ladybug_db'
                 ```
             """
             from genai_tk.config_mgmt.file_patterns import resolve_config_path
 
-            from genai_graph.neo4j_import.kuzu_manager import KuzuImporter
+            from genai_graph.neo4j_import.ladybug_manager import LadybugImporter
 
             # Get default db path from config if not specified
             if db_path is None:
                 # Try graph_db.default first, then fall back to neo4j_import path for backward compatibility
                 db_path = global_config().get("graph_db.default", None)
                 if db_path is None:
-                    db_path = str(global_config().get_dir_path("paths.data_root") / "neo4j_import" / "kuzu_db")
+                    db_path = str(global_config().get_dir_path("paths.data_root") / "neo4j_import" / "ladybug_db")
 
             resolved_db_path = resolve_config_path(db_path)
             db_path_obj = Path(resolved_db_path)
@@ -554,7 +554,7 @@ class Neo4jCommands(CliTopCommand):
                 )
                 raise typer.Exit(1)
 
-            importer = KuzuImporter(db_path_obj)
+            importer = LadybugImporter(db_path_obj)
             importer.create_database(delete_existing=False)
 
             try:
@@ -562,7 +562,7 @@ class Neo4jCommands(CliTopCommand):
 
                 console.print(
                     Panel.fit(
-                        f"[bold]Kuzu Database Info[/bold]\n\nPath: {db_path}",
+                        f"[bold]Ladybug Database Info[/bold]\n\nPath: {db_path}",
                         border_style="blue",
                     )
                 )

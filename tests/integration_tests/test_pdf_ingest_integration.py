@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from genai_tk.extra.markdownize.markitdown_converter import MarkItDownConverter
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import ingest_document_graph
 from genai_graph.kg.document_graph.outline_extract import (
     BranchOutline,
@@ -87,7 +87,7 @@ def _fake_synthesize_doc_summary(**kwargs: Any) -> tuple[str, str]:
 class TestPdfIngestIntegration:
     """End-to-end integration test for converting PDF, ingesting into Ladybug, and navigating."""
 
-    def test_pdf_conversion_and_algorithmic_ingest(self, graph_backend: KuzuBackend, converted_md_corpus: Path) -> None:
+    def test_pdf_conversion_and_algorithmic_ingest(self, graph_backend: LadybugBackend, converted_md_corpus: Path) -> None:
         """Test algorithmic ingestion of markdown generated from sample-pdf-a4-size.pdf."""
         factory = DocumentGraphFactory(sources=[str(converted_md_corpus)])
         result = ingest_document_graph(graph_backend, factory)
@@ -114,7 +114,7 @@ class TestPdfIngestIntegration:
 
     def test_pdf_llm_outline_ingest_with_keywords_and_search(
         self,
-        graph_backend: KuzuBackend,
+        graph_backend: LadybugBackend,
         converted_md_corpus: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:

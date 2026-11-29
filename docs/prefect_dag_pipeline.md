@@ -85,13 +85,13 @@ transactions writing the *same* row raise a write-write conflict. Concurrent wri
 transactions additionally require `Database(..., lady=True)`;
 without it Ladybug rejects a second concurrent write with "Only one write
 transaction at a time is allowed". (This is why each task cannot simply open its
-own `KuzuBackend`/`Database` and fan out — those would be separate `Database`
+own `LadybugBackend`/`Database` and fan out — those would be separate `Database`
 objects on one file, which races and loses data. Multi-*process* access to one
 file is a different problem and would need Ladybug's REST API server; the pipeline
 is single-process and does not.)
 
 The reusable in-process primitive for disjoint-row fan-out is
-`genai_graph.kg.parallel.SharedKuzuParallel` — one shared `Database` plus a pool of
+`genai_graph.kg.parallel.SharedLadybugParallel` — one shared `Database` plus a pool of
 worker `Connection`s driven by a `ThreadPoolExecutor`.
 
 The pipeline uses `ThreadPoolTaskRunner(max_workers=4)`:
@@ -101,7 +101,7 @@ The pipeline uses `ThreadPoolTaskRunner(max_workers=4)`:
 | Import | Serial | Each import may trigger a sub-flow that writes to Ladybug |
 | Schema creation | Serial | Mutates the shared Ladybug catalog |
 | Ingestion | Serial (per-bundle) | Bundles mutate shared catalog/schema and overlap on shared rows |
-| **Summarization** | **Parallel** (per-document) | Each document's `MarkdownSection`/`Document` rows are disjoint; shares one `Database` via `SharedKuzuParallel` |
+| **Summarization** | **Parallel** (per-document) | Each document's `MarkdownSection`/`Document` rows are disjoint; shares one `Database` via `SharedLadybugParallel` |
 | **Export** | **Parallel** | Read-only tasks — no DB mutation |
 
 The `ParquetCollector` (which accumulates DataFrames during ingestion) is **thread-safe**
@@ -197,7 +197,7 @@ cli kg create one_rainbow_with_db --clear-all-caches
 |------|-------------|
 | `NAME` | Positional KG configuration name to build |
 | `--all` / `--all-graphs` | Build all `kg_*` workflow profiles |
-| `--delete-first` / `--no-delete-first` | Delete existing Kuzu DB before creation |
+| `--delete-first` / `--no-delete-first` | Delete existing Ladybug DB before creation |
 | `--force <stage>` | Force-invalidate caches from this stage onward: `parquet`/`graph`/`embed`/`all` |
 | `--clear-all-caches` | Clear all parquet output directories before creation |
 | `--export-html` / `--no-export-html` | Toggle HTML visualization export |

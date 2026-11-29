@@ -132,15 +132,12 @@ governed business meaning rather than only physical schemas.
 - [ArcadeDB](https://github.com/ArcadeData/arcadedb)  
   Multi-model database supporting SQL, Cypher and Gremlin.
 # 7.3 Embedded / lightweight / emerging
-- [Kuzu](https://kuzudb.com/)  
-  Embeddable, scalable graph database.
-  - [Kuzu Vector Search](https://docs.kuzudb.com/extensions/vector/)
 - ⭐ [LadybugDB](https://ladybugdb.com/)  
-  Graph database for object storage.
+  Embeddable, scalable graph database for object storage.
   - [Agentic memory implementation](https://github.com/Volland/agentic-memory)
   - [Memory Ontology](https://github.com/Volland/agentic-memory/blob/main/memory-ontology-ladybug-v3.md)
 - [RyuGraph](https://github.com/predictable-labs/ryugraph)  
-  Fork of Kuzu; embedded property graph database.
+  Embedded property graph database.
 - [Lance Graph](https://github.com/lancedb/lance-graph)
 - [DuckDB-PGQ](https://github.com/cwida/duckdb-pgq)
 - [GraphLite](https://github.com/GraphLite-AI/GraphLite)  

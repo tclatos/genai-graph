@@ -109,7 +109,7 @@ def main() -> None:
         st.markdown("### 🔗 Resources")
         st.markdown("""
         - [Cypher Query Language (neo4j)](https://neo4j.com/docs/cypher-manual/current/)
-        - [Cypher Query Language (kuzu/ladybug)](https://docs.ladybugdb.com/cypher/)       
+        - [Cypher Query Language (ladybug)](https://docs.ladybugdb.com/cypher/)       
         - [Graph Patterns](https://neo4j.com/docs/cypher-manual/current/patterns/)
         """)
 

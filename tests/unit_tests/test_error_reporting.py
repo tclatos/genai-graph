@@ -3,7 +3,7 @@
 import pytest
 from pydantic import BaseModel
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.schema import GraphNode
 
 
@@ -133,7 +133,7 @@ class TestMergeNodesBatchErrorHandler:
         nodes.add(node_type, {"id": "n1", "name": "A", "score": 1.0, "bad_field": "x"})
         return nodes
 
-    def test_cannot_find_property_logs_schema_fields(self, graph_backend: KuzuBackend):
+    def test_cannot_find_property_logs_schema_fields(self, graph_backend: LadybugBackend):
         """Error-enhancement path must not raise AttributeError on config.field_names.
 
         Regression test: before the fix, the except block accessed config.field_types
@@ -148,7 +148,7 @@ class TestMergeNodesBatchErrorHandler:
         with pytest.raises(RuntimeError, match="Cannot find property"):
             merge_nodes_batch(graph_backend, self._nodes(), self._registry_for())
 
-    def test_generic_error_logged_without_attribute_error(self, graph_backend: KuzuBackend):
+    def test_generic_error_logged_without_attribute_error(self, graph_backend: LadybugBackend):
         """Generic (non-property) errors must propagate without AttributeError."""
         from genai_graph.kg.ingest.merge import merge_nodes_batch
 
@@ -157,7 +157,7 @@ class TestMergeNodesBatchErrorHandler:
             merge_nodes_batch(graph_backend, self._nodes(), self._registry_for())
         assert "Cannot find property" not in str(exc_info.value)
 
-    def test_broken_formatter_does_not_mask_original_error(self, graph_backend: KuzuBackend):
+    def test_broken_formatter_does_not_mask_original_error(self, graph_backend: LadybugBackend):
         """A bug in the error-formatter must NEVER replace the original exception.
 
         This is the root cause of the original issue: the except block accessed

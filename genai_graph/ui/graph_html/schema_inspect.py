@@ -211,6 +211,7 @@ def introspect_schema_data(backend: KgBackend, graph_name: str = "") -> dict[str
                     {
                         "name": col_name,
                         "type_human": col_type,
+                        "type_ladybug": col_type,
                         "type_kuzu": col_type,
                         "description": "",
                         "indexed": is_pk,
@@ -251,6 +252,7 @@ def introspect_schema_data(backend: KgBackend, graph_name: str = "") -> dict[str
                     {
                         "name": prop_name,
                         "type_human": prop_type,
+                        "type_ladybug": prop_type,
                         "type_kuzu": prop_type,
                         "description": "",
                     }

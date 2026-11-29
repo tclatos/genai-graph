@@ -1,4 +1,4 @@
-"""Unit tests for the ``SharedKuzuParallel`` in-process concurrency primitive.
+"""Unit tests for the ``SharedLadybugParallel`` in-process concurrency primitive.
 
 Uses a throwaway on-disk Ladybug database (no mocks for the DB) and a disjoint
 write pattern that mirrors the summarize path (each worker owns its own rows).
@@ -13,8 +13,8 @@ from pathlib import Path
 import ladybug
 import pytest
 
-from genai_graph.kg.backend import KuzuBackend
-from genai_graph.kg.parallel import SharedKuzuParallel
+from genai_graph.kg.backend import LadybugBackend
+from genai_graph.kg.parallel import SharedLadybugParallel
 
 
 def _make_db(tmp_path: Path) -> str:
@@ -27,7 +27,7 @@ def _make_db(tmp_path: Path) -> str:
     return db_path
 
 
-def _write_one(backend: KuzuBackend, payload: tuple[int, int]) -> int:
+def _write_one(backend: LadybugBackend, payload: tuple[int, int]) -> int:
     tid, i = payload
     backend.execute(
         "MERGE (p:Probe {id: $id}) SET p.n = $n, p.thread = $t;",
@@ -55,7 +55,7 @@ def test_disjoint_concurrent_writes_all_persist(tmp_path: Path) -> None:
     db_path = _make_db(tmp_path)
     items = [(tid, i) for tid in range(4) for i in range(15)]
 
-    with SharedKuzuParallel(db_path, max_workers=4) as parallel:
+    with SharedLadybugParallel(db_path, max_workers=4) as parallel:
         results = parallel.map(_write_one, items)
         worker_conns = {id(w.conn) for w in parallel._workers}
 
@@ -74,7 +74,7 @@ def test_map_preserves_input_order(tmp_path: Path) -> None:
     db_path = _make_db(tmp_path)
     items = [(tid, i) for tid in range(2) for i in range(8)]
 
-    with SharedKuzuParallel(db_path, max_workers=4) as parallel:
+    with SharedLadybugParallel(db_path, max_workers=4) as parallel:
         results = parallel.map(_write_one, items)
 
     assert results == [i for (_, i) in items]
@@ -84,12 +84,12 @@ def test_map_preserves_input_order(tmp_path: Path) -> None:
 def test_per_item_exception_returned_not_raised(tmp_path: Path) -> None:
     db_path = _make_db(tmp_path)
 
-    def _boom(backend: KuzuBackend, item: int) -> int:
+    def _boom(backend: LadybugBackend, item: int) -> int:
         if item == 2:
             raise ValueError("boom on 2")
         return item * 10
 
-    with SharedKuzuParallel(db_path, max_workers=2) as parallel:
+    with SharedLadybugParallel(db_path, max_workers=2) as parallel:
         results = parallel.map(_boom, [0, 1, 2, 3])
 
     assert results[0] == 0
@@ -105,7 +105,7 @@ def test_workers_actually_run_in_parallel(tmp_path: Path) -> None:
     barrier = threading.Barrier(4)
     held: list[float] = []
 
-    def _hold(backend: KuzuBackend, item: int) -> float:
+    def _hold(backend: LadybugBackend, item: int) -> float:
         # All four workers must reach the barrier simultaneously to proceed —
         # proves they are running concurrently, not serialized.
         barrier.wait(timeout=5)
@@ -114,7 +114,7 @@ def test_workers_actually_run_in_parallel(tmp_path: Path) -> None:
         backend.execute("MERGE (p:Probe {id: $id}) SET p.n = $n;", {"id": f"h{item}", "n": item})
         return t
 
-    with SharedKuzuParallel(db_path, max_workers=4) as parallel:
+    with SharedLadybugParallel(db_path, max_workers=4) as parallel:
         times = parallel.map(_hold, range(4))
 
     # All four workers were alive at the same instant (barrier released), and
@@ -125,4 +125,4 @@ def test_workers_actually_run_in_parallel(tmp_path: Path) -> None:
 
 def test_max_workers_below_one_raises(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="max_workers must be >= 1"):
-        SharedKuzuParallel(str(tmp_path / "x.lbdb"), max_workers=0)
+        SharedLadybugParallel(str(tmp_path / "x.lbdb"), max_workers=0)

@@ -8,7 +8,7 @@ in bench-default paths:
 1. OCR or convert target document PDF/Office files to Markdown text, writing to
    saved_markdown_dir (persistent backup/mirror) using configured markdownize profiles.
 2. Stage that Markdown into project-relative markdown_dir (e.g. data/markdown_multi/).
-3. Ingest into Ladybug (Kuzu) Document Graph database (Folder -> Document -> Section)
+3. Ingest into Ladybug Document Graph database (Folder -> Document -> Section)
    via the shared core builder.
 """
 

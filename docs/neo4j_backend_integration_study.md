@@ -12,7 +12,7 @@ Neo4j is a viable **opt-in** backend for genai-graph. The existing `KgBackend` a
 1. **DDL & schema** — `CREATE NODE TABLE / REL TABLE` has no Neo4j equivalent; Neo4j's new *graph types* (EE) or constraints (CE) must be used instead.
 2. **Batch ingestion** — `LOAD FROM arrow_table MERGE …` is a Ladybug extension; Neo4j needs driver-side `UNWIND` batching, or offline `neo4j-admin … --input-type=parquet` import.
 3. **Search surfaces** — vector index and FTS calls (`CALL QUERY_VECTOR_INDEX`, `QUERY_FTS_INDEX`) must be re-expressed with Neo4j's built-in vector/full-text indexes.
-4. **Type mapping** — `_get_kuzu_type` and the Arrow schema builders need a dialect layer (Python/Pydantic → Ladybug types, Neo4j types, Arrow).
+4. **Type mapping** — `_get_ladybug_type` and the Arrow schema builders need a dialect layer (Python/Pydantic → Ladybug types, Neo4j types, Arrow).
 
 The graph factories' **Parquet artifacts are the key simplifier**: `ParquetCollector` already captures the exact merged data (`nodes/<Type>.parquet`, `rels/<RelType>.parquet`, `manifest.json`) independently of the target DB. That makes a Neo4j deployment a *replay of known-good data* instead of a second ingestion pipeline — both for offline bulk import (`neo4j-admin`) and online catch-up (driver `UNWIND`).
 
@@ -34,7 +34,7 @@ Recommendation: implement Neo4j as a second `KgBackend` behind config, keep Lady
 - `KgBackend` (ABC): `connect`, `execute`, `create_node_table`, `create_relationship_table`, `drop_table`, `insert_node`, `insert_relationship`, `close`, `get_query_language`, plus concrete `execute_get_as_df` (assumes result objects expose `get_as_df()`).
 - `LadybugBackend`: full implementation — extension install/load (`VECTOR`, `FTS`) under process-wide locks, `_NATIVE_CALL_LOCK` serialising `CALL` statements, `create_vector_index` / `drop_vector_index` / `query_vector_index` (HNSW: `mu`, `ml`, `pu`, `efc`, `efs`), `merge_node` (MERGE on introspected PK, PK excluded from `SET`), `attach()` for shared-DB worker pools.
 - `Neo4jBackend`: **stub** — every method raises `NotImplementedError`. `get_query_language()` already returns `"Cypher"`.
-- Factory helpers: `create_backend("ladybug"|"kuzu"|"neo4j")` and `create_backend_from_config(config_key)` already read `graph_db.<key>.{type, path, username, password}` and branch on `neo4j` (currently calling the stub).
+- Factory helpers: `create_backend("ladybug"|"neo4j")` and `create_backend_from_config(config_key)` already read `graph_db.<key>.{type, path, username, password}` and branch on `neo4j` (currently calling the stub).
 
 ### 2.2 Schema & factories
 
@@ -165,14 +165,14 @@ Given the user preference that the study stay edition-agnostic: design for **CE 
 | 10 | Node identity | PK property; `id()` internal | `elementId()` (opaque), our key property is authoritative | Export rel parquet must key on our properties (it already does) |
 | 11 | Concurrency model | Single writer, native-heap locks (`_EXTENSION_LOCK`, `_NATIVE_CALL_LOCK`) | Full MVCC multi-writer | Locks become no-ops behind the backend interface — keep interface, not behaviour |
 | 12 | Result → DataFrame | `result.get_as_df()` | Driver records → `pd.DataFrame` | Normalisation layer in `Neo4jBackend.execute_get_as_df` |
-| 13 | Cypher dialect | Kuzu/Ladybug dialect | openCypher + extensions | Common-subset lint for agent-generated queries; dialect-specific guards |
+| 13 | Cypher dialect | Ladybug dialect | openCypher + extensions | Common-subset lint for agent-generated queries; dialect-specific guards |
 | 14 | Delete/replace tables | `DROP TABLE` | `DROP CONSTRAINT`/`CALL { … } DELETE` batched or `MATCH (n:Label) DETACH DELETE n` | Bulk delete helper per backend |
 
 ---
 
 ## 5. Shared type-mapping matrix (proposed single source of truth)
 
-One Pydantic field annotation should fan out to three representations. Proposed canonical module (replacing `_get_kuzu_type` and the ad-hoc mappings in the Neo4j import path):
+One Pydantic field annotation should fan out to three representations. Proposed canonical module (replacing `_get_ladybug_type` and the ad-hoc mappings in the Neo4j import path):
 
 | Python / Pydantic | Arrow (merge/parquet) | Ladybug column | Neo4j property type |
 |---|---|---|---|

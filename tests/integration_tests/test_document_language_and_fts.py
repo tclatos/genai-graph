@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import ingest_document_graph
 from genai_graph.kg.document_graph.retrieval import RetrievalConfig
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
@@ -49,7 +49,7 @@ def multilingual_corpus(tmp_path: Path) -> Path:
 
 @pytest.mark.integration
 class TestDocumentLanguageAndFts:
-    def test_language_detection_and_fts_stopwords(self, graph_backend: KuzuBackend, multilingual_corpus: Path) -> None:
+    def test_language_detection_and_fts_stopwords(self, graph_backend: LadybugBackend, multilingual_corpus: Path) -> None:
         factory = DocumentGraphFactory(sources=[str(multilingual_corpus)])
         cfg = RetrievalConfig(fts=True)
 

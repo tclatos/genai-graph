@@ -306,7 +306,7 @@ flowchart TD
 
 | Technology | Role / Short Description | Key Rationale | URL |
 |---|---|---|---|
-| **LadybugDB** | Embedded Graph Database engine (maintained Kuzu fork) | Zero-overhead, embedded Cypher graph database providing ultra-fast multi-table graph traversal and section lookups without server infrastructure. | [https://github.com/LadybugDB/ladybug](https://github.com/LadybugDB/ladybug) |
+| **LadybugDB** | Embedded Graph Database engine | Zero-overhead, embedded Cypher graph database providing ultra-fast multi-table graph traversal and section lookups without server infrastructure. | [https://github.com/LadybugDB/ladybug](https://github.com/LadybugDB/ladybug) |
 | **LangChain / DeepAgents SDK** | Autonomous Agent Runtime Framework | Robust multi-step planning, stateful scratchpad memory, tool routing, and recursive execution control. | [https://github.com/langchain-ai/langchain](https://github.com/langchain-ai/langchain) |
 | **NVIDIA NeMo Relay** | Agent Trajectory Observability & Telemetry Framework | Standardized ATOF event streaming to record, inspect, and replay complete agent execution trajectories. | [https://github.com/NVIDIA/NeMo](https://github.com/NVIDIA/NeMo) |
 | **BAML (Boundary ML)** | Type-Safe Structured LLM Extraction Engine | High-throughput, schema-validated structured LLM extraction for document outlines, metadata, and evaluation verdicts. | [https://github.com/BoundaryML/baml](https://github.com/BoundaryML/baml) |
@@ -327,7 +327,7 @@ flowchart TD
 | `genai_tk.extra.monitoring.trajectory_store` | ATOF Trajectory Storage & CLI Tooling | Reads, queries, replays, diffs, and analyzes local JSONL agent trajectory logs. |
 | `genai_tk.workflow.markdownize` | Document-to-Markdown Ingestion Pipeline | Standardized conversion pipeline managing OCR engines, table structuring, and text normalizers. |
 | `genai_graph.kg.document_graph` | Hierarchical Document Graph Builder | Decomposes Markdown files into `Folder ➔ Document ➔ MarkdownSection` nodes and compiles graph databases. |
-| `genai_graph.kg.backend` | Graph Storage Interface (`KuzuBackend` / Ladybug) | Encapsulates Cypher execution, transaction handling, and schema creation in LadybugDB. |
+| `genai_graph.kg.backend` | Graph Storage Interface (`LadybugBackend`) | Encapsulates Cypher execution, transaction handling, and schema creation in LadybugDB. |
 | `genai_graph.kg.query.document_graph_tools` | Cypher-Backed Document Navigation Tools | Exposes schema-tolerant, read-only graph query tools (`get_document_toc`, `get_section_content`, `search_sections`). |
 | `genai_graph.agent.docgraph_agent` | Document Graph Agent Wiring & Skill Injector | Connects runtime graph databases with agent profiles and registers navigation skills. |
 | `genai_graph.orchestration` | Prefect Pipeline Steps for Knowledge Graphs | Prefect-wrapped tasks for graph construction, outline extraction, and batch indexing. |

@@ -407,7 +407,7 @@ cli kg create one_rainbow --force parquet
 ### Vector index error during merge
 
 `Cannot set property vec ... because it is used in one or more indexes` is a
-Ladybug (Kuzu) limitation: HNSW vector-indexed properties cannot be updated in
+Ladybug limitation: HNSW vector-indexed properties cannot be updated in
 place via `MERGE … SET`.
 
 **This is handled automatically.** The flow calls `drop_vector_indexes_task` before

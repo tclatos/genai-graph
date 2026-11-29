@@ -8,7 +8,7 @@ description: Navigate the genai-graph repository by mapping work areas to docs, 
 ## Start Here
 
 genai-graph is a Knowledge Graph / GraphRAG library built on genai-tk. It ingests
-heterogeneous sources into a [Ladybug](https://github.com/LadybugDB/ladybug) (Kuzu-compatible)
+heterogeneous sources into a [Ladybug](https://github.com/LadybugDB/ladybug)
 graph database and exposes them through a CLI, a Streamlit webapp, and Cypher-aware agents.
 
 Read the closest doc first, then inspect the matching implementation paths. Do not infer

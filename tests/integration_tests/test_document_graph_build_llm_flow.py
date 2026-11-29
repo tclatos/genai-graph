@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.outline_extract import DocumentOutline, OutlineConfig, OutlineEntry
 from genai_graph.kg.query.document_graph_tools import get_document, get_document_toc
 from genai_graph.orchestration.document_graph_flow import document_graph_flow
@@ -87,7 +87,7 @@ class TestDocumentGraphBuildLLMFlow:
         assert result["files_degraded"] == 0
         assert result["sections_summarized"] >= 1
 
-        backend = KuzuBackend()
+        backend = LadybugBackend()
         backend.connect(temp_db_path)
         try:
             rows = get_document_toc(backend, "guide.md")
@@ -133,7 +133,7 @@ class TestDocumentGraphBuildLLMFlow:
         assert any("degrad" in w.lower() for w in result["warnings"])
         assert calls == []  # no LLM call was made
 
-        backend = KuzuBackend()
+        backend = LadybugBackend()
         backend.connect(temp_db_path)
         try:
             rows = get_document_toc(backend, "guide.md")

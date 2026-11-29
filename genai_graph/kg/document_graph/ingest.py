@@ -23,7 +23,7 @@ from typing import Any
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from genai_graph.kg.backend import KgBackend, KuzuBackend
+from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.document_graph.retrieval import (
     RetrievalConfig,
     RetrievalError,
@@ -408,7 +408,7 @@ def ingest_document_graph(
     # Post-merge indexing: HNSW over chunk embeddings and a native FTS/BM25
     # index over the section text. Both are best-effort; failures are recorded
     # as warnings rather than aborting an otherwise-successful ingest.
-    if chunks_enabled and isinstance(backend, KuzuBackend):
+    if chunks_enabled and isinstance(backend, LadybugBackend):
         try:
             backend.create_vector_index(_CHUNK_TYPE, "chunk_embedding", "chunk_embedding_index", metric="cosine")
         except Exception as exc:

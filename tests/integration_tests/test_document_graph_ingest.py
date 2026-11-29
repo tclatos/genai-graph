@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import drop_document_graph, ingest_document_graph
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
 from genai_graph.kg.query.document_graph_tools import (
@@ -70,14 +70,14 @@ def doc_factory(md_corpus: Path) -> DocumentGraphFactory:
 
 
 @pytest.fixture
-def ingested_backend(graph_backend: KuzuBackend, doc_factory: DocumentGraphFactory) -> KuzuBackend:
+def ingested_backend(graph_backend: LadybugBackend, doc_factory: DocumentGraphFactory) -> LadybugBackend:
     ingest_document_graph(graph_backend, doc_factory)
     return graph_backend
 
 
 @pytest.mark.integration
 class TestIngestDocumentGraph:
-    def test_ingest_counts(self, graph_backend: KuzuBackend, doc_factory: DocumentGraphFactory) -> None:
+    def test_ingest_counts(self, graph_backend: LadybugBackend, doc_factory: DocumentGraphFactory) -> None:
         result = ingest_document_graph(graph_backend, doc_factory)
 
         assert result.documents_processed == 2
@@ -88,7 +88,7 @@ class TestIngestDocumentGraph:
         assert result.relationships_created > 0
         assert result.warnings == []
 
-    def test_reingest_is_idempotent(self, graph_backend: KuzuBackend, doc_factory: DocumentGraphFactory) -> None:
+    def test_reingest_is_idempotent(self, graph_backend: LadybugBackend, doc_factory: DocumentGraphFactory) -> None:
         first = ingest_document_graph(graph_backend, doc_factory)
         second = ingest_document_graph(graph_backend, doc_factory)
 
@@ -103,7 +103,7 @@ class TestIngestDocumentGraph:
         assert int(df["cnt"].iloc[0]) == first.sections_created
 
     def test_force_rebuild_recreates_sections(
-        self, graph_backend: KuzuBackend, doc_factory: DocumentGraphFactory
+        self, graph_backend: LadybugBackend, doc_factory: DocumentGraphFactory
     ) -> None:
         ingest_document_graph(graph_backend, doc_factory)
         forced = ingest_document_graph(graph_backend, doc_factory, force=True)
@@ -115,7 +115,7 @@ class TestIngestDocumentGraph:
         assert int(df["cnt"].iloc[0]) == forced.sections_created
 
     def test_modified_document_rebuilds_sections(
-        self, graph_backend: KuzuBackend, doc_factory: DocumentGraphFactory, md_corpus: Path
+        self, graph_backend: LadybugBackend, doc_factory: DocumentGraphFactory, md_corpus: Path
     ) -> None:
         ingest_document_graph(graph_backend, doc_factory)
         (md_corpus / "beta.md").write_text(DOC_BETA + "\n## Extra Section\n\nMore text.\n", encoding="utf-8")
@@ -132,7 +132,7 @@ class TestIngestDocumentGraph:
         assert sorted(int(v) for v in df["sc"]) == [2, 3]
 
     def test_folder_and_document_nodes_linked(
-        self, graph_backend: KuzuBackend, doc_factory: DocumentGraphFactory
+        self, graph_backend: LadybugBackend, doc_factory: DocumentGraphFactory
     ) -> None:
         ingest_document_graph(graph_backend, doc_factory)
         df = graph_backend.execute_get_as_df(
@@ -141,7 +141,7 @@ class TestIngestDocumentGraph:
         )
         assert list(df["doc"]) == ["alpha.md", "beta.md"]
 
-    def test_missing_source_is_skipped_with_warning(self, graph_backend: KuzuBackend, tmp_path: Path) -> None:
+    def test_missing_source_is_skipped_with_warning(self, graph_backend: LadybugBackend, tmp_path: Path) -> None:
         factory = DocumentGraphFactory(sources=[str(tmp_path / "does_not_exist")])
         result = ingest_document_graph(graph_backend, factory)
         assert result.documents_processed == 0
@@ -150,7 +150,7 @@ class TestIngestDocumentGraph:
 
 @pytest.mark.integration
 class TestDocumentGraphTools:
-    def test_list_documents(self, ingested_backend: KuzuBackend) -> None:
+    def test_list_documents(self, ingested_backend: LadybugBackend) -> None:
         docs = list_documents(ingested_backend)
         assert [d["filename"] for d in docs] == ["alpha.md", "beta.md"]
         for d in docs:
@@ -158,11 +158,11 @@ class TestDocumentGraphTools:
             assert d["content_hash"]
             assert d["section_count"] > 0
 
-    def test_list_documents_empty_db(self, graph_backend: KuzuBackend) -> None:
+    def test_list_documents_empty_db(self, graph_backend: LadybugBackend) -> None:
         # Fresh DB without any Document table -> empty list, not an exception
         assert list_documents(graph_backend) == []
 
-    def test_get_document_toc_by_filename(self, ingested_backend: KuzuBackend) -> None:
+    def test_get_document_toc_by_filename(self, ingested_backend: LadybugBackend) -> None:
         toc = get_document_toc(ingested_backend, "alpha.md")
         titles = [row["title"] for row in toc]
         assert "Alpha Guide" in titles
@@ -172,16 +172,16 @@ class TestDocumentGraphTools:
         sequences = [row["sequence"] for row in toc]
         assert sequences == sorted(sequences)
 
-    def test_get_document_toc_unknown_document(self, ingested_backend: KuzuBackend) -> None:
+    def test_get_document_toc_unknown_document(self, ingested_backend: LadybugBackend) -> None:
         assert get_document_toc(ingested_backend, "nope.md") == []
 
-    def test_get_document_toc_by_hash_prefix(self, ingested_backend: KuzuBackend) -> None:
+    def test_get_document_toc_by_hash_prefix(self, ingested_backend: LadybugBackend) -> None:
         docs = list_documents(ingested_backend)
         prefix = docs[0]["content_hash"][:8]
         toc = get_document_toc(ingested_backend, prefix)
         assert len(toc) == docs[0]["section_count"]
 
-    def test_get_section_content(self, ingested_backend: KuzuBackend) -> None:
+    def test_get_section_content(self, ingested_backend: LadybugBackend) -> None:
         toc = get_document_toc(ingested_backend, "alpha.md")
         install = next(r for r in toc if r["title"] == "Installation")
         rows = get_section_content(ingested_backend, [install["section_id"]])
@@ -190,16 +190,16 @@ class TestDocumentGraphTools:
         # Subsection content must NOT leak into the parent section
         assert "Extra flags" not in rows[0]["text"]
 
-    def test_reconstruct_document_roundtrip(self, ingested_backend: KuzuBackend) -> None:
+    def test_reconstruct_document_roundtrip(self, ingested_backend: LadybugBackend) -> None:
         text = reconstruct_document(ingested_backend, "alpha.md")
         assert text is not None
         # Sections partition the document: concatenation restores the original
         assert text.replace("\n\n", "\n").replace("\n", "") == DOC_ALPHA.replace("\n", "")
 
-    def test_reconstruct_document_unknown(self, ingested_backend: KuzuBackend) -> None:
+    def test_reconstruct_document_unknown(self, ingested_backend: LadybugBackend) -> None:
         assert reconstruct_document(ingested_backend, "ghost.md") is None
 
-    def test_reconstruct_section_includes_subsections(self, ingested_backend: KuzuBackend) -> None:
+    def test_reconstruct_section_includes_subsections(self, ingested_backend: LadybugBackend) -> None:
         toc = get_document_toc(ingested_backend, "alpha.md")
         install = next(r for r in toc if r["title"] == "Installation")
         text = reconstruct_section(ingested_backend, install["section_id"])
@@ -207,15 +207,15 @@ class TestDocumentGraphTools:
         assert "Install with pip" in text
         assert "Extra flags" in text  # nested subsection included
 
-    def test_reconstruct_section_unknown(self, ingested_backend: KuzuBackend) -> None:
+    def test_reconstruct_section_unknown(self, ingested_backend: LadybugBackend) -> None:
         assert reconstruct_section(ingested_backend, "nope::0") is None
 
-    def test_search_sections(self, ingested_backend: KuzuBackend) -> None:
+    def test_search_sections(self, ingested_backend: LadybugBackend) -> None:
         rows = search_sections(ingested_backend, "knobs")
         assert len(rows) == 1
         assert rows[0]["title"] == "Configuration"
 
-    def test_search_sections_modes_and_filters(self, ingested_backend: KuzuBackend) -> None:
+    def test_search_sections_modes_and_filters(self, ingested_backend: LadybugBackend) -> None:
         # 1. Native Cypher search mode
         cypher_rows = search_sections(ingested_backend, "knobs", mode="cypher")
         assert len(cypher_rows) == 1
@@ -247,10 +247,10 @@ class TestDocumentGraphTools:
         assert "vector" in indexes
         assert "fts" in indexes
 
-    def test_search_sections_no_match(self, ingested_backend: KuzuBackend) -> None:
+    def test_search_sections_no_match(self, ingested_backend: LadybugBackend) -> None:
         assert search_sections(ingested_backend, "zzz-no-such-word") == []
 
-    def test_create_document_graph_tools(self, ingested_backend: KuzuBackend, temp_db_path: str) -> None:
+    def test_create_document_graph_tools(self, ingested_backend: LadybugBackend, temp_db_path: str) -> None:
         """The LangChain tools close over a db_path and answer from the real DB."""
         from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
         from genai_graph.kg.query.document_graph_tools import create_document_graph_tools
@@ -266,7 +266,7 @@ class TestDocumentGraphTools:
         assert "alpha.md" in output
         assert "beta.md" in output
 
-    def test_drop_document_graph(self, ingested_backend: KuzuBackend) -> None:
+    def test_drop_document_graph(self, ingested_backend: LadybugBackend) -> None:
         drop_document_graph(ingested_backend)
         # Section table is gone -> tools degrade gracefully
         assert list_documents(ingested_backend) == [] or True  # documents table may remain
@@ -280,7 +280,7 @@ class TestDocumentGraphTools:
         assert "Folder" not in list(df["name"])
 
     def test_ingest_with_retrieval_batch_chunks(
-        self, graph_backend: KuzuBackend, doc_factory: DocumentGraphFactory
+        self, graph_backend: LadybugBackend, doc_factory: DocumentGraphFactory
     ) -> None:
         """Ingest with RetrievalConfig computes chunk embeddings in batch."""
         from genai_graph.kg.document_graph.retrieval import RetrievalConfig
@@ -314,34 +314,34 @@ def nested_doc_factory(nested_md_corpus: Path) -> DocumentGraphFactory:
 
 
 @pytest.fixture
-def nested_ingested_backend(graph_backend: KuzuBackend, nested_doc_factory: DocumentGraphFactory) -> KuzuBackend:
+def nested_ingested_backend(graph_backend: LadybugBackend, nested_doc_factory: DocumentGraphFactory) -> LadybugBackend:
     ingest_document_graph(graph_backend, nested_doc_factory)
     return graph_backend
 
 
 @pytest.mark.integration
 class TestFolderHierarchy:
-    def test_has_subfolder_edge_created(self, nested_ingested_backend: KuzuBackend) -> None:
+    def test_has_subfolder_edge_created(self, nested_ingested_backend: LadybugBackend) -> None:
         df = nested_ingested_backend.execute_get_as_df(
             "MATCH (parent:Folder)-[:HAS_SUBFOLDER]->(child:Folder) RETURN parent.name AS parent, child.name AS child",
             union=False,
         )
         assert list(df["child"]) == ["sub"]
 
-    def test_document_folder_id_is_immediate_parent(self, nested_ingested_backend: KuzuBackend) -> None:
+    def test_document_folder_id_is_immediate_parent(self, nested_ingested_backend: LadybugBackend) -> None:
         docs = list_documents(nested_ingested_backend)
         beta = next(d for d in docs if d["filename"] == "beta.md")
         alpha = next(d for d in docs if d["filename"] == "alpha.md")
         assert beta["folder_id"] != alpha["folder_id"]
 
-    def test_list_documents_filtered_by_subfolder(self, nested_ingested_backend: KuzuBackend) -> None:
+    def test_list_documents_filtered_by_subfolder(self, nested_ingested_backend: LadybugBackend) -> None:
         docs = list_documents(nested_ingested_backend)
         beta_folder_id = next(d["folder_id"] for d in docs if d["filename"] == "beta.md")
 
         filtered = list_documents(nested_ingested_backend, folder_id=beta_folder_id)
         assert [d["filename"] for d in filtered] == ["beta.md"]
 
-    def test_list_documents_filtered_by_root_includes_subtree(self, nested_ingested_backend: KuzuBackend) -> None:
+    def test_list_documents_filtered_by_root_includes_subtree(self, nested_ingested_backend: LadybugBackend) -> None:
         docs = list_documents(nested_ingested_backend)
         # alpha.md lives directly in the top-level source folder (the tree's root)
         root_folder_id = next(d["folder_id"] for d in docs if d["filename"] == "alpha.md")
@@ -351,17 +351,17 @@ class TestFolderHierarchy:
         filtered = list_documents(nested_ingested_backend, folder_id=root_folder_id)
         assert sorted(d["filename"] for d in filtered) == ["alpha.md", "beta.md"]
 
-    def test_resolve_folder_id_by_name(self, nested_ingested_backend: KuzuBackend) -> None:
+    def test_resolve_folder_id_by_name(self, nested_ingested_backend: LadybugBackend) -> None:
         assert resolve_folder_id(nested_ingested_backend, "sub") is not None
         assert resolve_folder_id(nested_ingested_backend, "no-such-folder") is None
 
-    def test_get_folder_tree_reports_doc_counts(self, nested_ingested_backend: KuzuBackend) -> None:
+    def test_get_folder_tree_reports_doc_counts(self, nested_ingested_backend: LadybugBackend) -> None:
         rows = get_folder_tree(nested_ingested_backend)
         sub_row = next(r for r in rows if r["name"] == "sub")
         assert sub_row["doc_count"] == 1
 
     def test_ingest_evolves_stale_folder_table_schema(
-        self, graph_backend: KuzuBackend, nested_doc_factory: DocumentGraphFactory
+        self, graph_backend: LadybugBackend, nested_doc_factory: DocumentGraphFactory
     ) -> None:
         """A Folder table created before `parent_folder_id` existed must be auto-migrated, not fail."""
         graph_backend.execute(

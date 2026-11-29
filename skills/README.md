@@ -93,7 +93,7 @@ do not need to wire `skill_directories` at all.
 - `docs/SKILLS.md` — Skills architecture, scaffolding instructions, and tier overview.
 - `docs/README.md` — Master documentation index.
 - `genai-graph/Agents.md` — coding conventions (Pydantic v2, modern type hints, no
-  backward-compat code, Ladybug/Kuzu backend notes).
+  backward-compat code, Ladybug backend notes).
 - `genai-graph/Agents_Skills.md` — project-specific procedures that `kg-schema-maintenance`
   generalizes.
 - `genai-tk/skills/README.md` — the genai-tk skill map (the foundation skills these

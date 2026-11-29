@@ -1,7 +1,7 @@
 """Schema analyzer for Neo4j JSONL exports.
 
 Analyzes the JSONL export to extract node labels, relationship types, and their properties
-to generate Ladybug (Kuzu-compatible) CREATE NODE TABLE and CREATE REL TABLE statements.
+to generate Ladybug CREATE NODE TABLE and CREATE REL TABLE statements.
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ class PropertyInfo(BaseModel):
 
     model_config = {"arbitrary_types_allowed": True}
 
-    def infer_kuzu_type(self) -> str:
-        """Infer the best Kuzu type for this property."""
+    def infer_ladybug_type(self) -> str:
+        """Infer the best Ladybug type for this property."""
         # Check if this is an embedding vector field
         if "embedding" in self.name.lower() and "list" in self.types:
             # Determine the vector size from sample values
@@ -53,6 +53,9 @@ class PropertyInfo(BaseModel):
         }
 
         return type_mapping.get(python_type, "STRING")
+
+    # Backward compatibility alias
+    infer_kuzu_type = infer_ladybug_type
 
     def _infer_vector_size(self) -> int | None:
         """Infer the size of an embedding vector from sample values.
@@ -214,15 +217,15 @@ class SchemaAnalyzer:
             if len(prop_info.sample_values) < max_samples and prop_value is not None:
                 prop_info.sample_values.append(prop_value)
 
-    def generate_kuzu_schema(self, primary_key_property: str = "id") -> list[str]:
-        """Generate Kuzu CREATE TABLE statements.
+    def generate_ladybug_schema(self, primary_key_property: str = "id") -> list[str]:
+        """Generate Ladybug CREATE TABLE statements.
 
         Args:
             primary_key_property: The property to use as primary key for nodes.
                 If not present in node properties, a synthetic '_neo4j_id' will be used.
 
         Returns:
-            List of Kuzu Cypher CREATE statements.
+            List of Ladybug Cypher CREATE statements.
         """
         statements = []
 
@@ -238,6 +241,9 @@ class SchemaAnalyzer:
 
         return statements
 
+    # Backward compatibility alias
+    generate_kuzu_schema = generate_ladybug_schema
+
     def _generate_node_table_statement(self, label: str, table_info: NodeTableInfo, primary_key_property: str) -> str:
         """Generate CREATE NODE TABLE statement."""
         props = []
@@ -246,10 +252,10 @@ class SchemaAnalyzer:
         props.append("_neo4j_id STRING")
 
         for prop_name, prop_info in sorted(table_info.properties.items()):
-            kuzu_type = prop_info.infer_kuzu_type()
+            ladybug_type = prop_info.infer_ladybug_type()
             # Escape property names that might be reserved
             safe_name = self._escape_property_name(prop_name)
-            props.append(f"{safe_name} {kuzu_type}")
+            props.append(f"{safe_name} {ladybug_type}")
 
         props_str = ",\n    ".join(props)
         return f"""CREATE NODE TABLE IF NOT EXISTS {label} (
@@ -268,9 +274,9 @@ class SchemaAnalyzer:
         # Build property string
         props = []
         for prop_name, prop_info in sorted(rel_info.properties.items()):
-            kuzu_type = prop_info.infer_kuzu_type()
+            ladybug_type = prop_info.infer_ladybug_type()
             safe_name = self._escape_property_name(prop_name)
-            props.append(f"{safe_name} {kuzu_type}")
+            props.append(f"{safe_name} {ladybug_type}")
 
         props_str = ""
         if props:

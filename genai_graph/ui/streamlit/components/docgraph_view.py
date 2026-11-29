@@ -10,7 +10,7 @@ from typing import Any
 import streamlit as st
 from loguru import logger
 
-from genai_graph.kg.backend import KgBackend, KuzuBackend
+from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.query.document_graph_tools import (
     _DOCUMENT_LABEL,
     _FOLDER_LABEL,
@@ -56,8 +56,8 @@ def read_origin_path(md_path: str | None) -> str | None:
 
 
 def get_docgraph_backend(db_path: str) -> KgBackend:
-    """Connect read-only to a Ladybug/Kuzu database and return the backend instance."""
-    backend = KuzuBackend()
+    """Connect read-only to a Ladybug database and return the backend instance."""
+    backend = LadybugBackend()
     backend.connect(db_path, read_only=Path(db_path).exists())
     return backend
 

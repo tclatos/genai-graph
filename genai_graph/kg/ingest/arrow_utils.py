@@ -108,7 +108,7 @@ def arrow_type_contains_struct(arrow_type: pa.DataType) -> bool:
 
 
 def ladybug_type_to_arrow(type_str: str) -> pa.DataType:
-    """Map a Ladybug/Kuzu DDL type string to a PyArrow ``DataType``.
+    """Map a Ladybug DDL type string to a PyArrow ``DataType``.
 
     Handles the scalar types used in ``CREATE NODE TABLE`` statements as well
     as list variants.

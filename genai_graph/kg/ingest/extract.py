@@ -29,7 +29,7 @@ from genai_graph.kg.schema.core import GraphNode, GraphRelation, GraphSchema, _f
 
 
 class TypedNull:
-    """Marker for NULL values with explicit type information for Kuzu STRUCT fields."""
+    """Marker for NULL values with explicit type information for Ladybug STRUCT fields."""
 
     def __init__(self, type_name: str) -> None:
         self.type_name = type_name
@@ -78,10 +78,10 @@ console = Console()
 # Database helpers
 
 
-def _get_kuzu_type(annotation: Any) -> str:
-    """Map Python type annotation to Kuzu type string.
+def _get_ladybug_type(annotation: Any) -> str:
+    """Map Python type annotation to Ladybug type string.
 
-    This is a low-level helper used by the Kuzu-backed implementation to pick an
+    This is a low-level helper used by the Ladybug-backed implementation to pick an
     appropriate scalar type. Structured (MAP/STRUCT) fields for embedded models
     are handled separately in ``create_schema``.
 
@@ -89,7 +89,7 @@ def _get_kuzu_type(annotation: Any) -> str:
         annotation: Python type annotation
 
     Returns:
-        Kuzu type string
+        Ladybug type string
     """
     import types
     import typing
@@ -126,6 +126,10 @@ def _get_kuzu_type(annotation: Any) -> str:
     else:
         # Fallback for strings, enums and complex types that are not marked as embedded
         return "STRING"
+
+
+# Backward compatibility alias
+_get_kuzu_type = _get_ladybug_type
 
 
 def _add_embedded_fields(
@@ -177,8 +181,8 @@ def _normalize_embedded_dict(data: dict[str, Any], model_class: type[BaseModel])
     This handles common type mismatches and ensures all fields are present:
     - Empty strings -> TypedNull for numeric fields
     - String values -> [string] for list fields
-    - Missing fields -> TypedNull (ensures complete STRUCT for Kuzu)
-    - None values -> TypedNull with proper type for Kuzu
+    - Missing fields -> TypedNull (ensures complete STRUCT for Ladybug)
+    - None values -> TypedNull with proper type for Ladybug
 
     Args:
         data: Dictionary to normalize
@@ -195,7 +199,7 @@ def _normalize_embedded_dict(data: dict[str, Any], model_class: type[BaseModel])
     normalized = {}
 
     # Ensure ALL fields from the model are present in the output
-    # This is critical for Kuzu's STRUCT type which requires complete structs
+    # This is critical for Ladybug's STRUCT type which requires complete structs
     for field_name, field_info in model_class.model_fields.items():
         value = data.get(field_name)
 
@@ -214,22 +218,22 @@ def _normalize_embedded_dict(data: dict[str, Any], model_class: type[BaseModel])
                 origin = get_origin(actual_type)
                 annotation = actual_type
 
-        # Determine Kuzu type name for NULL casting
-        kuzu_type = None
+        # Determine Ladybug type name for NULL casting
+        ladybug_type = None
         if annotation is int or (origin and origin is int):
-            kuzu_type = "INT64"
+            ladybug_type = "INT64"
         elif annotation is float or (origin and origin is float):
-            kuzu_type = "DOUBLE"
+            ladybug_type = "DOUBLE"
         elif annotation is str or (origin and origin is str):
-            kuzu_type = "STRING"
+            ladybug_type = "STRING"
         elif annotation is bool or (origin and origin is bool):
-            kuzu_type = "BOOL"
+            ladybug_type = "BOOL"
 
         # Handle None/empty values with typed NULL
         if value is None or (isinstance(value, str) and value.strip() == ""):
-            if kuzu_type and is_optional:
-                # Use TypedNull for proper Kuzu STRUCT initialization
-                normalized[field_name] = TypedNull(kuzu_type)
+            if ladybug_type and is_optional:
+                # Use TypedNull for proper Ladybug STRUCT initialization
+                normalized[field_name] = TypedNull(ladybug_type)
             else:
                 normalized[field_name] = None
             continue
@@ -264,8 +268,8 @@ def _normalize_embedded_dict(data: dict[str, Any], model_class: type[BaseModel])
                         normalized[field_name] = None
         else:
             # Keep value as-is, but if missing, set to TypedNull
-            if field_name not in data and is_optional and kuzu_type:
-                normalized[field_name] = TypedNull(kuzu_type)
+            if field_name not in data and is_optional and ladybug_type:
+                normalized[field_name] = TypedNull(ladybug_type)
             else:
                 normalized[field_name] = value
 
@@ -382,8 +386,8 @@ def create_schema(
             # Build STRUCT(field1 TYPE, field2 TYPE, ...) definition
             struct_parts: list[str] = []
             for emb_field_name, emb_field_info in embedded_model_fields.items():
-                kuzu_type = _get_kuzu_type(emb_field_info.annotation)
-                struct_parts.append(f"{emb_field_name} {kuzu_type}")
+                ladybug_type = _get_ladybug_type(emb_field_info.annotation)
+                struct_parts.append(f"{emb_field_name} {ladybug_type}")
 
             if not struct_parts:
                 warning_msg = (
@@ -448,14 +452,14 @@ def create_schema(
                 continue
             if field_name not in node.excluded_fields:
                 if field_name in embedded_struct_fields:
-                    kuzu_type = embedded_struct_fields[field_name]
+                    ladybug_type = embedded_struct_fields[field_name]
                 else:
-                    kuzu_type = _get_kuzu_type(field_info.annotation)
+                    ladybug_type = _get_ladybug_type(field_info.annotation)
                     # For pre-computed list[float] fields with a known embedding dimension,
-                    # use FLOAT[N] so Kuzu can build a vector index on them.
-                    if kuzu_type == "FLOAT[]" and field_name in node.embedding_field_dimensions:
-                        kuzu_type = f"FLOAT[{node.embedding_field_dimensions[field_name]}]"
-                fields.append(f"{field_name} {kuzu_type}")
+                    # use FLOAT[N] so Ladybug can build a vector index on them.
+                    if ladybug_type == "FLOAT[]" and field_name in node.embedding_field_dimensions:
+                        ladybug_type = f"FLOAT[{node.embedding_field_dimensions[field_name]}]"
+                fields.append(f"{field_name} {ladybug_type}")
                 field_names.add(field_name)
 
         # Add embedding columns for index_fields when embeddings are enabled.
@@ -484,18 +488,18 @@ def create_schema(
                         f"(model={model_id}); skipping embedding column"
                     )
                     continue
-                kuzu_embedding_type = f"FLOAT[{embedding_dim}]"
+                ladybug_embedding_type = f"FLOAT[{embedding_dim}]"
                 if embedding_field in field_names:
                     # The field already exists (e.g. as a pre-computed list[float]
                     # Pydantic field like L3.description_embedding added by the
                     # model_fields loop as FLOAT[]).  Upgrade it to FLOAT[N] so
-                    # Kuzu can build a vector index on it.
+                    # Ladybug can build a vector index on it.
                     for i, f in enumerate(fields):
                         if f == f"{embedding_field} FLOAT[]":
-                            fields[i] = f"{embedding_field} {kuzu_embedding_type}"
+                            fields[i] = f"{embedding_field} {ladybug_embedding_type}"
                             break
                 else:
-                    fields.append(f"{embedding_field} {kuzu_embedding_type}")
+                    fields.append(f"{embedding_field} {ladybug_embedding_type}")
                     field_names.add(embedding_field)
 
         fields_str = ", ".join(fields)
@@ -517,16 +521,16 @@ def create_schema(
         if hasattr(relation, "properties") and relation.properties:
             # Use properties from GraphRelation (Fix 2: Support Neo4j property mappings)
             for prop_name, prop_type in relation.properties.items():
-                kuzu_type = _get_kuzu_type(prop_type)
-                rel_properties.append(f"{prop_name} {kuzu_type}")
+                ladybug_type = _get_ladybug_type(prop_type)
+                rel_properties.append(f"{prop_name} {ladybug_type}")
         elif hasattr(relation.to_node.node_class, "model_fields"):
             # Fallback: Find p_*_ properties from the to_node class
             for field_name, field_info in relation.to_node.node_class.model_fields.items():
                 if field_name.startswith("p_") and field_name.endswith("_"):
                     # Extract the property name without p_ prefix and _ suffix
                     prop_name = field_name[2:-1]
-                    kuzu_type = _get_kuzu_type(field_info.annotation)
-                    rel_properties.append(f"{prop_name} {kuzu_type}")
+                    ladybug_type = _get_ladybug_type(field_info.annotation)
+                    rel_properties.append(f"{prop_name} {ladybug_type}")
 
         if rel_properties:
             props_str = ", ".join(rel_properties)
@@ -827,7 +831,7 @@ def load_graph_data(
 ) -> None:
     """Load nodes and relationships into the graph database.
 
-    Uses Kuzu's DataFrame MERGE for efficient batch operations:
+    Uses Ladybug's DataFrame MERGE for efficient batch operations:
     - LOAD FROM df MERGE for batch node merging
     - LOAD FROM df MATCH ... CREATE for batch relationship creation
 
@@ -938,7 +942,7 @@ def _create_dynamic_schema_for_nodes(
     relationships: list[RelationshipRecord],
     key_fields: dict[str, str] | None = None,
 ) -> None:
-    """Create Kuzu schema tables dynamically based on node data structure.
+    """Create Ladybug schema tables dynamically based on node data structure.
 
     This inspects the actual data to determine field types and creates appropriate
     node and relationship tables.
@@ -951,8 +955,8 @@ def _create_dynamic_schema_for_nodes(
                     Defaults to 'id' for each node type.
     """
 
-    def _infer_kuzu_type(value: Any) -> str:
-        """Infer Kuzu type from a Python value."""
+    def _infer_ladybug_type(value: Any) -> str:
+        """Infer Ladybug type from a Python value."""
         if value is None:
             return "STRING"
         if isinstance(value, bool):
@@ -982,31 +986,31 @@ def _create_dynamic_schema_for_nodes(
                     pass
         return "STRING"
 
-    def _coerce_value(value: Any, kuzu_type: str) -> Any:
-        """Coerce a value to match the expected Kuzu type."""
+    def _coerce_value(value: Any, ladybug_type: str) -> Any:
+        """Coerce a value to match the expected Ladybug type."""
         if value is None:
             return None
-        if kuzu_type == "BOOL":
+        if ladybug_type == "BOOL":
             if isinstance(value, bool):
                 return value
             if isinstance(value, str):
                 return value.lower() == "true"
             return bool(value)
-        if kuzu_type == "INT64":
+        if ladybug_type == "INT64":
             if isinstance(value, int):
                 return value
             try:
                 return int(float(value))
             except (ValueError, TypeError):
                 return None
-        if kuzu_type == "DOUBLE":
+        if ladybug_type == "DOUBLE":
             if isinstance(value, float):
                 return value
             try:
                 return float(value)
             except (ValueError, TypeError):
                 return None
-        if kuzu_type == "FLOAT[]":
+        if ladybug_type == "FLOAT[]":
             # Deserialize JSON-encoded string arrays (e.g. "[0.1, 0.2, ...]")
             if isinstance(value, str):
                 try:
@@ -1031,12 +1035,12 @@ def _create_dynamic_schema_for_nodes(
         for item in data_list:
             for field_name, value in item.items():
                 if field_name not in field_types:
-                    field_types[field_name] = _infer_kuzu_type(value)
+                    field_types[field_name] = _infer_ladybug_type(value)
                 elif value is not None:
                     current = field_types[field_name]
                     # Upgrade type if we see a more specific type
                     if current in ("STRING", "STRING[]"):
-                        inferred = _infer_kuzu_type(value)
+                        inferred = _infer_ladybug_type(value)
                         if inferred not in ("STRING", "STRING[]"):
                             field_types[field_name] = inferred
 
@@ -1052,9 +1056,9 @@ def _create_dynamic_schema_for_nodes(
 
         # Coerce node data to match inferred types
         for node in node_list:
-            for field_name, kuzu_type in field_types.items():
+            for field_name, ladybug_type in field_types.items():
                 if field_name in node:
-                    node[field_name] = _coerce_value(node[field_name], kuzu_type)
+                    node[field_name] = _coerce_value(node[field_name], ladybug_type)
 
         # Build field definitions
         fields: list[str] = []
@@ -1074,12 +1078,12 @@ def _create_dynamic_schema_for_nodes(
             "_updated_at": "STRING",
         }
 
-        for field_name, kuzu_type in field_types.items():
-            fields.append(f"{field_name} {kuzu_type}")
+        for field_name, ladybug_type in field_types.items():
+            fields.append(f"{field_name} {ladybug_type}")
 
-        for field_name, kuzu_type in metadata_fields.items():
+        for field_name, ladybug_type in metadata_fields.items():
             if field_name not in field_types:
-                fields.append(f"{field_name} {kuzu_type}")
+                fields.append(f"{field_name} {ladybug_type}")
 
         fields_str = ", ".join(fields)
         create_sql = f"CREATE NODE TABLE IF NOT EXISTS {node_type}({fields_str}, PRIMARY KEY({pk_field}))"
@@ -1102,10 +1106,10 @@ def _create_dynamic_schema_for_nodes(
         # Collect property types
         for prop_name, prop_value in rel.properties.items():
             if prop_name not in rel_schemas[key]:
-                rel_schemas[key][prop_name] = _infer_kuzu_type(prop_value)
+                rel_schemas[key][prop_name] = _infer_ladybug_type(prop_value)
             elif prop_value is not None and rel_schemas[key][prop_name] == "STRING":
                 # Upgrade type if we see a more specific type
-                inferred = _infer_kuzu_type(prop_value)
+                inferred = _infer_ladybug_type(prop_value)
                 if inferred != "STRING":
                     rel_schemas[key][prop_name] = inferred
 
@@ -1142,7 +1146,7 @@ def _create_dynamic_schema_for_nodes(
 
     for (from_type, to_type, rel_name), prop_types in rel_schemas.items():
         if prop_types:
-            props_str = ", ".join(f"{name} {kuzu_type}" for name, kuzu_type in prop_types.items())
+            props_str = ", ".join(f"{name} {ladybug_type}" for name, ladybug_type in prop_types.items())
             create_rel_sql = f"CREATE REL TABLE IF NOT EXISTS {rel_name}(FROM {from_type} TO {to_type}, {props_str})"
         else:
             create_rel_sql = f"CREATE REL TABLE IF NOT EXISTS {rel_name}(FROM {from_type} TO {to_type})"

@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.factories.similarity import SimilarityFactory, SimilaritySpec
 from genai_graph.kg.schema.core import GraphNode, GraphRelation, GraphSchema
 
@@ -63,7 +63,7 @@ def _make_matcher(threshold: float = 0.8, top_k: int = 5, iterate_over: str = "f
     )
 
 
-def _setup_schema(backend: KuzuBackend) -> None:
+def _setup_schema(backend: LadybugBackend) -> None:
     """Create node/rel tables matching the TechComponentMatcher schema."""
     backend.execute(
         f"CREATE NODE TABLE Technique("
@@ -76,14 +76,14 @@ def _setup_schema(backend: KuzuBackend) -> None:
     backend.execute("CREATE REL TABLE SIMILAR_TO(FROM Technique TO Component, similarity_score DOUBLE)")
 
 
-def _insert_technique(backend: KuzuBackend, id: str, architecture: str, embedding: list[float] | None) -> None:
+def _insert_technique(backend: LadybugBackend, id: str, architecture: str, embedding: list[float] | None) -> None:
     backend.execute(
         "CREATE (t:Technique {id: $id, architecture: $arch, architecture_embedding: $emb})",
         {"id": id, "arch": architecture, "emb": embedding},
     )
 
 
-def _insert_component(backend: KuzuBackend, code: str, description: str, embedding: list[float] | None) -> None:
+def _insert_component(backend: LadybugBackend, code: str, description: str, embedding: list[float] | None) -> None:
     # Note: the parameter name must not be a reserved word ($desc would clash with DESC).
     backend.execute(
         "CREATE (c:Component {code: $code, description: $descr, description_embedding: $emb})",
@@ -91,16 +91,16 @@ def _insert_component(backend: KuzuBackend, code: str, description: str, embeddi
     )
 
 
-def _create_index(backend: KuzuBackend, table: str, field: str) -> None:
+def _create_index(backend: LadybugBackend, table: str, field: str) -> None:
     backend.create_vector_index(table_name=table, field_name=f"{field}_embedding", index_name=f"{field}_index")
 
 
-def _count_relationships(backend: KuzuBackend) -> int:
+def _count_relationships(backend: LadybugBackend) -> int:
     df = backend.execute_get_as_df("MATCH ()-[r:SIMILAR_TO]->() RETURN count(r) AS cnt", union=False)
     return int(df["cnt"].iloc[0])
 
 
-def _relationship_scores(backend: KuzuBackend) -> list[tuple[str, str, float]]:
+def _relationship_scores(backend: LadybugBackend) -> list[tuple[str, str, float]]:
     df = backend.execute_get_as_df(
         "MATCH (t:Technique)-[r:SIMILAR_TO]->(c:Component) RETURN t.id AS src, c.code AS dst, r.similarity_score AS score",
         union=False,
@@ -109,7 +109,7 @@ def _relationship_scores(backend: KuzuBackend) -> list[tuple[str, str, float]]:
 
 
 @pytest.fixture
-def sim_backend(graph_backend: KuzuBackend) -> KuzuBackend:
+def sim_backend(graph_backend: LadybugBackend) -> LadybugBackend:
     """Backend with the similarity schema pre-created."""
     _setup_schema(graph_backend)
     return graph_backend
@@ -117,7 +117,7 @@ def sim_backend(graph_backend: KuzuBackend) -> KuzuBackend:
 
 @pytest.mark.integration
 class TestComputeSimilarities:
-    def test_creates_relationship_above_threshold(self, sim_backend: KuzuBackend) -> None:
+    def test_creates_relationship_above_threshold(self, sim_backend: LadybugBackend) -> None:
         """A pair whose cosine similarity exceeds the threshold gets a real relationship."""
         _insert_technique(sim_backend, "ta-1", "microservices", [1.0, 0.0, 0.0, 0.0])
         _insert_component(sim_backend, "COMP-A", "service mesh", [1.0, 0.0, 0.0, 0.0])
@@ -133,7 +133,7 @@ class TestComputeSimilarities:
         assert (src, dst) == ("ta-1", "COMP-A")
         assert score == pytest.approx(1.0, abs=1e-6)
 
-    def test_skips_pairs_below_threshold(self, sim_backend: KuzuBackend) -> None:
+    def test_skips_pairs_below_threshold(self, sim_backend: LadybugBackend) -> None:
         """Orthogonal embeddings (similarity 0) never produce a relationship."""
         _insert_technique(sim_backend, "ta-1", "microservices", [1.0, 0.0, 0.0, 0.0])
         _insert_component(sim_backend, "COMP-A", "unrelated", [0.0, 1.0, 0.0, 0.0])
@@ -145,7 +145,7 @@ class TestComputeSimilarities:
         assert result.pairs_evaluated == 1
         assert _count_relationships(sim_backend) == 0
 
-    def test_skips_null_embeddings(self, sim_backend: KuzuBackend) -> None:
+    def test_skips_null_embeddings(self, sim_backend: LadybugBackend) -> None:
         """Source rows with NULL embeddings are silently ignored by the MATCH query."""
         _insert_technique(sim_backend, "ta-1", "no embedding", None)
         _insert_component(sim_backend, "COMP-A", "service mesh", [1.0, 0.0, 0.0, 0.0])
@@ -156,7 +156,7 @@ class TestComputeSimilarities:
         assert result.relationships_created == 0
         assert result.pairs_evaluated == 0
 
-    def test_multiple_sources_selective_threshold(self, sim_backend: KuzuBackend) -> None:
+    def test_multiple_sources_selective_threshold(self, sim_backend: LadybugBackend) -> None:
         """Each source node is evaluated; only above-threshold matches are created."""
         _insert_technique(sim_backend, "ta-1", "microservices", [1.0, 0.0, 0.0, 0.0])
         _insert_technique(sim_backend, "ta-2", "event driven", [0.0, 0.0, 1.0, 0.0])
@@ -171,7 +171,7 @@ class TestComputeSimilarities:
         assert result.relationships_created == 2
         assert {(s, d) for s, d, _ in _relationship_scores(sim_backend)} == {("ta-1", "COMP-A"), ("ta-2", "COMP-B")}
 
-    def test_iterate_over_to_preserves_direction(self, sim_backend: KuzuBackend) -> None:
+    def test_iterate_over_to_preserves_direction(self, sim_backend: LadybugBackend) -> None:
         """iterate_over='to' iterates the to-side but the relationship direction stays from→to."""
         _insert_technique(sim_backend, "ta-1", "microservices", [1.0, 0.0, 0.0, 0.0])
         _insert_component(sim_backend, "COMP-A", "service mesh", [1.0, 0.0, 0.0, 0.0])
@@ -184,7 +184,7 @@ class TestComputeSimilarities:
         src, dst, _ = _relationship_scores(sim_backend)[0]
         assert (src, dst) == ("ta-1", "COMP-A")
 
-    def test_missing_table_is_skipped_not_raised(self, graph_backend: KuzuBackend) -> None:
+    def test_missing_table_is_skipped_not_raised(self, graph_backend: LadybugBackend) -> None:
         """A spec referencing a non-existent table logs an error and is skipped."""
         # Only create the Component side; Technique table is missing entirely.
         graph_backend.execute(
@@ -200,7 +200,7 @@ class TestComputeSimilarities:
 
 @pytest.mark.integration
 class TestComputeSimilaritiesTask:
-    def test_skips_non_similarity_bundles(self, sim_backend: KuzuBackend) -> None:
+    def test_skips_non_similarity_bundles(self, sim_backend: LadybugBackend) -> None:
         """Non-SimilarityFactory bundles are ignored (real bundle, no mock)."""
         from genai_graph.kg.factories.base import KgFactory
         from genai_graph.orchestration.models import GraphBundle
@@ -217,7 +217,7 @@ class TestComputeSimilaritiesTask:
         results = compute_similarities_task.fn([bundle], sim_backend)
         assert results == []
 
-    def test_runs_similarity_bundles_end_to_end(self, sim_backend: KuzuBackend) -> None:
+    def test_runs_similarity_bundles_end_to_end(self, sim_backend: LadybugBackend) -> None:
         """compute_similarities_task drives a real factory against a real backend."""
         from genai_graph.orchestration.models import GraphBundle
         from genai_graph.orchestration.tasks import compute_similarities_task

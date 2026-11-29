@@ -20,7 +20,7 @@ import pyarrow.parquet as pq
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from genai_graph.kg.backend import KgBackend, KuzuBackend
+from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.document_graph.retrieval import (
     RetrievalConfig,
     ensure_chunk_embedding_column,
@@ -364,7 +364,7 @@ def ingest_document_graph_from_staging(
 
         from_type, to_type, from_pk, to_pk = rel_type_map[rel_name]
 
-        # Use staged WITH to avoid Cartesian cross products in Kuzu
+        # Use staged WITH to avoid Cartesian cross products in Ladybug
         cypher = f"""
             LOAD FROM raw_rel_table
             MATCH (from:{from_type}) WHERE from.{from_pk} = _from_id
@@ -381,7 +381,7 @@ def ingest_document_graph_from_staging(
         _CHUNK_TYPE in manifest.node_tables
         and retrieval_config
         and retrieval_config.embeddings_id
-        and isinstance(backend, KuzuBackend)
+        and isinstance(backend, LadybugBackend)
     ):
         try:
             backend.create_vector_index(_CHUNK_TYPE, "chunk_embedding", "chunk_embedding_index", metric="cosine")

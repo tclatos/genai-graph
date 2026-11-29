@@ -8,7 +8,7 @@ import pytest
 from textual.widgets import Markdown, Tree
 from textual.widgets._markdown import MarkdownTable
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import ingest_document_graph
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
 from genai_graph.ui.textual.apps.document_graph_tui import DocumentGraphApp, _dedupe_documents, _read_origin_path
@@ -42,7 +42,7 @@ Content of subsection 2.1.
 @pytest.fixture
 def sample_tui_db(temp_db_path: str, tmp_path: Path) -> str:
     (tmp_path / "guide.md").write_text(DOC_TEXT, encoding="utf-8")
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(temp_db_path)
     ingest_document_graph(backend, DocumentGraphFactory(sources=[str(tmp_path)]))
     return temp_db_path
@@ -189,7 +189,7 @@ async def test_document_graph_tui_shows_descriptions(sample_tui_db: str) -> None
         list_documents,
     )
 
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(sample_tui_db)
     docs = list_documents(backend)
     assert len(docs) > 0

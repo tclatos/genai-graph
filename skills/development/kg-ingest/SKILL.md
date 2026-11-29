@@ -1,6 +1,6 @@
 ---
 name: kg-ingest
-description: Ingest data into a genai-graph Ladybug (Kuzu-compatible) backend — KuzuBackend, create_graph/restart_database, MERGE/upsert semantics, parquet cache + fingerprint invalidation, embeddings via EmbeddingsHandler, and HNSW vector-index drop/recreate around merge. Use when editing genai_graph/kg/ingest or genai_graph/kg/backend.py, debugging a kg create ingest failure, or tuning cache/force-stage behavior.
+description: Ingest data into a genai-graph Ladybug backend — LadybugBackend, create_graph/restart_database, MERGE/upsert semantics, parquet cache + fingerprint invalidation, embeddings via EmbeddingsHandler, and HNSW vector-index drop/recreate around merge. Use when editing genai_graph/kg/ingest or genai_graph/kg/backend.py, debugging a kg create ingest failure, or tuning cache/force-stage behavior.
 ---
 
 # GenAI Graph Ingestion & Backend
@@ -10,7 +10,7 @@ description: Ingest data into a genai-graph Ladybug (Kuzu-compatible) backend �
 - `docs/graph_construction.md` — factories, canonical types, schema merging, CLI reference
 - `docs/cache_management.md` — parquet cache invalidation
 - `docs/workflows.md` — force stages (`parquet`/`graph`/`embed`/`all`)
-- `genai_graph/kg/backend.py` — `KgBackend`, `KuzuBackend`, `create_backend_from_config`
+- `genai_graph/kg/backend.py` — `KgBackend`, `LadybugBackend`, `create_backend_from_config`
 - `genai_graph/kg/ingest/extract.py` — `create_graph`, `create_schema`, `extract_graph_data`, `restart_database`
 - `genai_graph/kg/ingest/merge.py` — `merge_nodes_batch`, `merge_relationships_batch`, `ParquetCollector`
 - `genai_graph/kg/embeddings_handler.py` — `EmbeddingsHandler`
@@ -21,14 +21,14 @@ description: Ingest data into a genai-graph Ladybug (Kuzu-compatible) backend �
 ```python
 from genai_graph.kg.backend import (
     KgBackend,  # abstract base (ABC)
-    KuzuBackend,  # Ladybug — the real backend
-    create_backend,  # create_backend("kuzu")
-    create_in_memory_backend,  # KuzuBackend connected to ":memory:"
+    LadybugBackend,  # Ladybug backend
+    create_backend,  # create_backend("ladybug")
+    create_in_memory_backend,  # LadybugBackend connected to ":memory:"
     create_backend_from_config,  # from graph_db.<key> YAML
 )
 ```
 
-- `KuzuBackend` is a Ladybug (maintained Kuzu fork) backend with full Cypher support.
+- `LadybugBackend` is the primary backend with full Cypher support.
   `Neo4jBackend` exists as a placeholder and raises `NotImplementedError` — do not use it.
 - `connect(path)` loads the vector extension automatically so vector tables accept inserts.
 - Query helpers: `execute(query, parameters)`, `execute_get_as_df(query, parameters, union=True)`.
@@ -115,8 +115,8 @@ For agent-facing query tools (Text-to-Cypher, Document Graph navigation), see `k
 1. Change the schema/factory first (see `kg-schema` / `kg-factories`); ingestion follows.
 2. Keep MERGE semantics — never replace `merge_*` with `insert_*` for incremental builds.
 3. If you add a new backend method, add it to `KgBackend` (abstract) and implement it on
-   `KuzuBackend`; do not call Kuzu-specific methods through the abstract interface in
-   shared flow code without an `isinstance(backend, KuzuBackend)` guard.
+   `LadybugBackend`; do not call Ladybug-specific methods through the abstract interface in
+   shared flow code without an `isinstance(backend, LadybugBackend)` guard.
 4. Reproduce the drop→merge→create vector-index order in any custom re-ingest path.
 5. Test with `restart_database()` (in-memory) for fast, hermetic unit tests.
 

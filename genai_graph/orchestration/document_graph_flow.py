@@ -171,9 +171,9 @@ def make_source_already_ingested(db_path: str) -> Callable[[str], bool]:
     markdownize step skip re-converting files whose output is already stored,
     without genai-tk depending on genai-graph.
     """
-    from genai_graph.kg.backend import KuzuBackend
+    from genai_graph.kg.backend import LadybugBackend
 
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(db_path)
 
     def _already(source_hash: str) -> bool:

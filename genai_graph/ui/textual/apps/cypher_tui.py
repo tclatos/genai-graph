@@ -20,7 +20,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, DataTable, Footer, Header, Label, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
-from genai_graph.kg.backend import KgBackend, KuzuBackend
+from genai_graph.kg.backend import KgBackend, LadybugBackend
 
 
 class CypherExample(BaseModel):
@@ -196,7 +196,7 @@ def _detect_editor_language(lang: str = "sql") -> str | None:
 
 
 def clean_internal_value(val: Any) -> Any:
-    """Recursively strip internal Kuzu metadata (_ID, _SRC, _DST) from dicts/lists."""
+    """Recursively strip internal Ladybug metadata (_ID, _SRC, _DST) from dicts/lists."""
     if isinstance(val, dict):
         return {k: clean_internal_value(v) for k, v in val.items() if str(k).upper() not in ("_ID", "_SRC", "_DST")}
     if isinstance(val, list):
@@ -220,7 +220,7 @@ def clean_node_or_rel_dict(d: dict[str, Any], include_label: bool = False) -> di
 
 
 def is_node_dict(v: Any) -> bool:
-    """Return True if value appears to be a Kuzu/Ladybug node dictionary."""
+    """Return True if value appears to be a Ladybug node dictionary."""
     if not isinstance(v, dict):
         return False
     keys_upper = {str(k).upper() for k in v}
@@ -228,7 +228,7 @@ def is_node_dict(v: Any) -> bool:
 
 
 def is_rel_dict(v: Any) -> bool:
-    """Return True if value appears to be a Kuzu/Ladybug relationship dictionary."""
+    """Return True if value appears to be a Ladybug relationship dictionary."""
     if not isinstance(v, dict):
         return False
     keys_upper = {str(k).upper() for k in v}
@@ -501,7 +501,7 @@ class CypherQueryApp(App[None]):
         self.db_path = str(Path(db_path).resolve())
         self.read_only = read_only
         self.initial_query = initial_query
-        self.backend = KuzuBackend()
+        self.backend = LadybugBackend()
         self.backend.connect(self.db_path, read_only=read_only)
         self.examples: list[CypherExample] = load_cypher_examples()
         self._last_df: pd.DataFrame | None = None

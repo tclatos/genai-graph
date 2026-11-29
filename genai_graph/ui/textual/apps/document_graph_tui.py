@@ -19,7 +19,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Footer, Header, Markdown, Static, Tree
 from textual.widgets.tree import TreeNode
 
-from genai_graph.kg.backend import KgBackend, KuzuBackend
+from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.query.document_graph_tools import (
     get_document_toc,
     list_documents,
@@ -129,7 +129,7 @@ class DocumentGraphApp(App[None]):
     def __init__(self, db_path: str) -> None:
         super().__init__()
         self.db_path = db_path
-        self.backend: KgBackend = KuzuBackend()
+        self.backend: KgBackend = LadybugBackend()
         # Display-only app: open read-only when the DB exists (no WAL/checkpointing)
         self.backend.connect(db_path, read_only=Path(db_path).exists())
         self._doc_rows: list[dict[str, Any]] = []

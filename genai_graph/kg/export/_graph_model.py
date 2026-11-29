@@ -114,31 +114,34 @@ def _get_node_color(node_type: str, custom_colors: dict[str, str] | None = None)
 def _normalize_graph_obj(obj: Any) -> Any:
     """Normalize a node/relationship dict returned by the graph database.
 
-    Kuzu uses lowercase internal keys (_id, _label, _src, _dst).
-    Ladybug (the Kuzu fork) uses uppercase (_ID, _LABEL, _SRC, _DST).
-    This normalises to lowercase so the rest of the code works with either backend.
+    Ladybug uses uppercase internal keys (_ID, _LABEL, _SRC, _DST).
+    This normalises to lowercase so the rest of the code works uniformly.
     """
     if not isinstance(obj, dict):
         return obj
     return {(k.lower() if k.startswith("_") else k): v for k, v in obj.items()}
 
 
-def _serialize_kuzu_id(kuzu_id: Any) -> str:
-    """Serialize a Kuzu/Ladybug internal ID to a consistent string format.
+def _serialize_ladybug_id(ladybug_id: Any) -> str:
+    """Serialize a Ladybug internal ID to a consistent string format.
 
     IDs are dicts like {'offset': 0, 'table': 0} or simple values.
 
     Args:
-        kuzu_id: The internal ID (dict or other)
+        ladybug_id: The internal ID (dict or other)
 
     Returns:
         A consistent string representation
     """
-    if isinstance(kuzu_id, dict):
-        table = kuzu_id.get("table", 0)
-        offset = kuzu_id.get("offset", 0)
+    if isinstance(ladybug_id, dict):
+        table = ladybug_id.get("table", 0)
+        offset = ladybug_id.get("offset", 0)
         return f"{table}:{offset}"
-    return str(kuzu_id)
+    return str(ladybug_id)
+
+
+# Backward compatibility alias
+_serialize_kuzu_id = _serialize_ladybug_id
 
 
 def _fetch_graph_data(
@@ -154,7 +157,7 @@ def _fetch_graph_data(
     """Fetch all nodes and edges from the graph database via the provided connection/backend.
 
     Args:
-        connection: Object exposing an execute() method (e.g. KgBackend or kuzu.Connection)
+        connection: Object exposing an execute() method (e.g. KgBackend or ladybug.Connection)
         node_configs: Optional list of node configurations (legacy or new format)
         relation_configs: Optional list of relation configurations (legacy or new format)
         query: Cypher query to fetch relationships and nodes (default: "MATCH (n)-[r]->(m) RETURN n, r, m LIMIT 1000")
@@ -205,8 +208,8 @@ def _fetch_graph_data(
             allowed_rel_types = None
 
     try:
-        # Mapping from Kuzu internal ID to UUID and node data
-        kuzu_id_to_node_data: dict[str, dict[str, Any]] = {}
+        # Mapping from Ladybug internal ID to UUID and node data
+        ladybug_id_to_node_data: dict[str, dict[str, Any]] = {}
 
         # Execute the relationship query
         rel_df = connection.execute_get_as_df(query, parameters=parameters, union=union)
@@ -217,7 +220,7 @@ def _fetch_graph_data(
             dst_node = _normalize_graph_obj(row["m"])
             rel_obj = _normalize_graph_obj(row["r"])
 
-            # Check if rel_obj is a Kuzu/Ladybug path object (variable-length path result)
+            # Check if rel_obj is a Ladybug path object (variable-length path result)
             # Path objects have structure: {'_nodes': [...], '_rels': [...]}
             is_path = isinstance(rel_obj, dict) and "_rels" in rel_obj and "_nodes" in rel_obj
 
@@ -234,9 +237,9 @@ def _fetch_graph_data(
                     if not isinstance(node_obj, dict):
                         continue
 
-                    # Get Kuzu internal ID for deduplication
-                    kuzu_id = _serialize_kuzu_id(node_obj.get("_id"))
-                    if not kuzu_id or kuzu_id in kuzu_id_to_node_data:
+                    # Get Ladybug internal ID for deduplication
+                    ladybug_id = _serialize_ladybug_id(node_obj.get("_id"))
+                    if not ladybug_id or ladybug_id in ladybug_id_to_node_data:
                         continue
 
                     # Get node type (label)
@@ -263,7 +266,7 @@ def _fetch_graph_data(
                     node_uuid = str(uuid.uuid4())
 
                     # Store in mapping
-                    kuzu_id_to_node_data[kuzu_id] = {
+                    ladybug_id_to_node_data[ladybug_id] = {
                         "uuid": node_uuid,
                         "type": node_type,
                         "node_dict": node_dict,
@@ -289,14 +292,14 @@ def _fetch_graph_data(
                             edge_props[key] = value
 
                     # Get source and destination from _src and _dst in the relationship
-                    src_kuzu_id = _serialize_kuzu_id(path_rel.get("_src"))
-                    dst_kuzu_id = _serialize_kuzu_id(path_rel.get("_dst"))
+                    src_ladybug_id = _serialize_ladybug_id(path_rel.get("_src"))
+                    dst_ladybug_id = _serialize_ladybug_id(path_rel.get("_dst"))
 
-                    if not src_kuzu_id or not dst_kuzu_id:
+                    if not src_ladybug_id or not dst_ladybug_id:
                         continue
 
-                    src_data = kuzu_id_to_node_data.get(src_kuzu_id)
-                    dst_data = kuzu_id_to_node_data.get(dst_kuzu_id)
+                    src_data = ladybug_id_to_node_data.get(src_ladybug_id)
+                    dst_data = ladybug_id_to_node_data.get(dst_ladybug_id)
 
                     if src_data and dst_data:
                         relationships.append(
@@ -316,9 +319,9 @@ def _fetch_graph_data(
                     if not isinstance(node_obj, dict):
                         continue
 
-                    # Get Kuzu internal ID for deduplication
-                    kuzu_id = _serialize_kuzu_id(node_obj.get("_id"))
-                    if not kuzu_id or kuzu_id in kuzu_id_to_node_data:
+                    # Get Ladybug internal ID for deduplication
+                    ladybug_id = _serialize_ladybug_id(node_obj.get("_id"))
+                    if not ladybug_id or ladybug_id in ladybug_id_to_node_data:
                         continue
 
                     # Get node type (label)
@@ -345,7 +348,7 @@ def _fetch_graph_data(
                     node_uuid = str(uuid.uuid4())
 
                     # Store in mapping
-                    kuzu_id_to_node_data[kuzu_id] = {
+                    ladybug_id_to_node_data[ladybug_id] = {
                         "uuid": node_uuid,
                         "type": node_type,
                         "node_dict": node_dict,
@@ -368,14 +371,14 @@ def _fetch_graph_data(
                     continue
 
                 # Get UUIDs for source and destination
-                src_kuzu_id = _serialize_kuzu_id(src_node.get("_id")) if isinstance(src_node, dict) else None
-                dst_kuzu_id = _serialize_kuzu_id(dst_node.get("_id")) if isinstance(dst_node, dict) else None
+                src_ladybug_id = _serialize_ladybug_id(src_node.get("_id")) if isinstance(src_node, dict) else None
+                dst_ladybug_id = _serialize_ladybug_id(dst_node.get("_id")) if isinstance(dst_node, dict) else None
 
-                if not src_kuzu_id or not dst_kuzu_id:
+                if not src_ladybug_id or not dst_ladybug_id:
                     continue
 
-                src_data = kuzu_id_to_node_data.get(src_kuzu_id)
-                dst_data = kuzu_id_to_node_data.get(dst_kuzu_id)
+                src_data = ladybug_id_to_node_data.get(src_ladybug_id)
+                dst_data = ladybug_id_to_node_data.get(dst_ladybug_id)
 
                 if src_data and dst_data:
                     relationships.append(
@@ -399,9 +402,9 @@ def _fetch_graph_data(
                 if not isinstance(node_obj, dict):
                     continue
 
-                # Get Kuzu internal ID for deduplication
-                kuzu_id = _serialize_kuzu_id(node_obj.get("_id"))
-                if not kuzu_id or kuzu_id in kuzu_id_to_node_data:
+                # Get Ladybug internal ID for deduplication
+                ladybug_id = _serialize_ladybug_id(node_obj.get("_id"))
+                if not ladybug_id or ladybug_id in ladybug_id_to_node_data:
                     continue
 
                 # Get node type (label)
@@ -445,8 +448,8 @@ def _fetch_graph_data(
                         if not isinstance(node_obj, dict):
                             continue
 
-                        kuzu_id = _serialize_kuzu_id(node_obj.get("_id"))
-                        if not kuzu_id or kuzu_id in kuzu_id_to_node_data:
+                        ladybug_id = _serialize_ladybug_id(node_obj.get("_id"))
+                        if not ladybug_id or ladybug_id in ladybug_id_to_node_data:
                             continue  # already present from relationship query
 
                         node_type = node_obj.get("_label", sup_type)
@@ -463,7 +466,7 @@ def _fetch_graph_data(
                         node_dict["name"] = node_name
 
                         node_uuid = str(uuid.uuid4())
-                        kuzu_id_to_node_data[kuzu_id] = {
+                        ladybug_id_to_node_data[ladybug_id] = {
                             "uuid": node_uuid,
                             "type": node_type,
                             "node_dict": node_dict,

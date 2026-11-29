@@ -591,7 +591,7 @@ class GraphSchema(BaseModel):
                     field_type = field_info["type"]
                     # Match by __name__ to support extended types (e.g.,
                     # common_nodes.Customer extends BamlCustomer but both
-                    # share __name__ == "Customer" for Kuzu table dedup).
+                    # share __name__ == "Customer" for Ladybug table dedup).
                     if field_type == node_config.node_class or (
                         hasattr(field_type, "__name__") and field_type.__name__ == node_config.node_class.__name__
                     ):
@@ -948,7 +948,7 @@ class GraphSchema(BaseModel):
 
         Captures node types, key fields, extra classes, relationship
         endpoints and properties — i.e. everything that would change the
-        shape of the Kuzu tables.  The digest is deterministic for the
+        shape of the Ladybug tables.  The digest is deterministic for the
         same logical schema, independent of Python object identity.
 
         Returns:

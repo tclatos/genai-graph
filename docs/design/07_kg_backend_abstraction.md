@@ -67,7 +67,7 @@ Neo4j roles as an optional enforcement upgrade).
 
 - **Vector/`node` shapes**: Ladybug's `RETURN node` yields a dict; Neo4j yields a `Node` object.
   `search_images` reads `node.get(...)` — convert with `dict(node)` in the Neo4j `IndexManager`.
-- **Full-text scoring**: Kuzu FTS vs Lucene BM25 differ in scale. The RRF fusion in
+- **Full-text scoring**: Ladybug FTS vs Lucene BM25 differ in scale. The RRF fusion in
   `search_sections` is rank-based, so it survives; raw-score thresholds must not be hard-coded.
 - **Schema tolerance**: `_doc_key` (content_hash vs markdown_hash) and the missing-column fallbacks
   must ask `SchemaIntrospector`, never build `CALL table_info` strings.
@@ -88,7 +88,7 @@ Neo4j roles as an optional enforcement upgrade).
 
 ## 6. Risks
 
-- Retrieval quality may shift (Lucene vs Kuzu FTS, HNSW parameters) — measure before switching.
+- Retrieval quality may shift (Lucene vs Ladybug FTS, HNSW parameters) — measure before switching.
 - `execute_get_as_df` on Neo4j costs a record→DataFrame conversion per call; keep result sets bounded
   (the pack budget already caps the read side).
 - Long-lived read transactions: use autocommit reads; reserve explicit transactions for ingestion.

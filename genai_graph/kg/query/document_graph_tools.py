@@ -27,7 +27,7 @@ import yaml
 from loguru import logger
 from pydantic import BaseModel
 
-from genai_graph.kg.backend import KgBackend, KuzuBackend
+from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.connections import get_connection
 from genai_graph.kg.ids import is_bare_digest
 
@@ -1320,7 +1320,7 @@ def _keyword_section_hits(
     if allowed is not None and not allowed:
         return []
     fts_hits: list[dict[str, Any]] = []
-    if not _native_index_queries_disabled and isinstance(backend, KuzuBackend):
+    if not _native_index_queries_disabled and isinstance(backend, LadybugBackend):
         try:
             backend.ensure_fts_extension()
             fetch_k = max(limit * 20, 200) if allowed is not None else limit
@@ -1450,7 +1450,7 @@ def search_sections(
         mode in ("hybrid", "all", "semantic", "vector")
         and indexes.get("vector")
         and effective_embeddings_id
-        and isinstance(backend, KuzuBackend)
+        and isinstance(backend, LadybugBackend)
     ):
         try:
             from genai_graph.kg.embeddings_handler import EmbeddingsHandler
@@ -1539,7 +1539,7 @@ def search_images(
     indexes = get_available_indexes(backend)
     q_str = query.strip() if query else ""
     vector_hits: list[dict[str, Any]] = []
-    if q_str and q_str not in ("*", "all") and indexes.get("image_vector") and isinstance(backend, KuzuBackend):
+    if q_str and q_str not in ("*", "all") and indexes.get("image_vector") and isinstance(backend, LadybugBackend):
         try:
             effective_embeddings_id = embeddings_id or _resolve_default_embeddings_id()
             if effective_embeddings_id:

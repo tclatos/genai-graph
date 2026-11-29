@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from genai_graph.kg.backend import (
-    KuzuBackend,
     LadybugBackend,
     Neo4jBackend,
     _normalize_db_config,
@@ -20,16 +19,13 @@ class TestCreateBackend:
     def test_ladybug(self) -> None:
         backend = create_backend("ladybug")
         assert isinstance(backend, LadybugBackend)
-        assert isinstance(backend, KuzuBackend)
 
-    def test_kuzu(self) -> None:
+    def test_legacy_fallback(self) -> None:
         backend = create_backend("kuzu")
         assert isinstance(backend, LadybugBackend)
-        assert isinstance(backend, KuzuBackend)
 
-    def test_kuzu_case_insensitive(self) -> None:
+    def test_case_insensitive(self) -> None:
         assert isinstance(create_backend("LADYBUG"), LadybugBackend)
-        assert isinstance(create_backend("KUZU"), KuzuBackend)
 
     def test_neo4j(self) -> None:
         assert isinstance(create_backend("neo4j"), Neo4jBackend)
@@ -55,7 +51,7 @@ class TestNormalizeDbConfig:
         assert _normalize_db_config(cfg) == cfg
 
 
-class TestKuzuBackendBasics:
+class TestLadybugBackendBasics:
     def test_execute_without_connect_raises(self) -> None:
         backend = LadybugBackend()
         with pytest.raises(RuntimeError, match="Not connected"):
@@ -113,7 +109,7 @@ class TestNeo4jBackendPlaceholder:
 class TestExecuteGetAsDf:
     """Exercise the multi-result handling of execute_get_as_df with stub executors."""
 
-    class _SingleResultBackend(KuzuBackend):
+    class _SingleResultBackend(LadybugBackend):
         """Backend returning a fake single result object."""
 
         def execute(self, query: str, parameters: dict | None = None):  # type: ignore[override]
@@ -131,7 +127,7 @@ class TestExecuteGetAsDf:
         assert list(df["a"]) == [1, 2]
 
     def test_single_result_without_get_as_df_raises(self) -> None:
-        class _BadBackend(KuzuBackend):
+        class _BadBackend(LadybugBackend):
             def execute(self, query: str, parameters: dict | None = None):  # type: ignore[override]
                 return 42
 
@@ -139,7 +135,7 @@ class TestExecuteGetAsDf:
             _BadBackend().execute_get_as_df("MATCH (n) RETURN n")
 
     def test_empty_list_result(self) -> None:
-        class _EmptyBackend(KuzuBackend):
+        class _EmptyBackend(LadybugBackend):
             def execute(self, query: str, parameters: dict | None = None):  # type: ignore[override]
                 return []
 
@@ -149,7 +145,7 @@ class TestExecuteGetAsDf:
     def test_multi_result_union_false_raises(self) -> None:
         import pandas as pd
 
-        class _MultiBackend(KuzuBackend):
+        class _MultiBackend(LadybugBackend):
             def execute(self, query: str, parameters: dict | None = None):  # type: ignore[override]
                 class _Res:
                     def get_as_df(self) -> pd.DataFrame:
@@ -163,7 +159,7 @@ class TestExecuteGetAsDf:
     def test_multi_result_union_concatenates(self) -> None:
         import pandas as pd
 
-        class _MultiBackend(KuzuBackend):
+        class _MultiBackend(LadybugBackend):
             def execute(self, query: str, parameters: dict | None = None):  # type: ignore[override]
                 class _Res:
                     def __init__(self, v: int) -> None:

@@ -161,7 +161,7 @@ GraphNode(
 #### `key_from` Options
 
 The `key_from` parameter is **critical** for deduplication. It determines the
-PRIMARY KEY in the Kuzu table and controls when a MERGE creates a new node vs
+PRIMARY KEY in the Ladybug table and controls when a MERGE creates a new node vs
 updates an existing one.
 
 | Value | Behaviour | Dedup? | Use when |
@@ -550,7 +550,7 @@ RETURN c.name, r.name_, r.comment
 
 ### Pattern 4: Cross-Factory Node Unification (Canonical Types)
 
-To ensure nodes from different factories merge into the same Kuzu table, use
+To ensure nodes from different factories merge into the same Ladybug table, use
 canonical types from `common_nodes.py`.
 
 **When to use**: 
@@ -615,7 +615,7 @@ Neo4jNodeMapping(
 )
 ```
 
-**Result**: All factories create nodes in the same table; Kuzu MERGE
+**Result**: All factories create nodes in the same table; Ladybug MERGE
 deduplicates by primary key.
 
 ### Pattern 5: Filtering Items via `key_from` Returning None

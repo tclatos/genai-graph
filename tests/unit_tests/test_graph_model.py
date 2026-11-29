@@ -7,7 +7,7 @@ from genai_graph.kg.export._graph_model import (
     _get_node_display_name,
     _get_node_raw_name,
     _normalize_graph_obj,
-    _serialize_kuzu_id,
+    _serialize_ladybug_id,
 )
 
 
@@ -85,13 +85,13 @@ class TestNormalizeGraphObj:
         assert _normalize_graph_obj(None) is None
 
 
-class TestSerializeKuzuId:
+class TestSerializeLadybugId:
     def test_dict_id(self) -> None:
-        assert _serialize_kuzu_id({"table": 2, "offset": 7}) == "2:7"
+        assert _serialize_ladybug_id({"table": 2, "offset": 7}) == "2:7"
 
     def test_dict_id_missing_keys(self) -> None:
-        assert _serialize_kuzu_id({}) == "0:0"
+        assert _serialize_ladybug_id({}) == "0:0"
 
     def test_scalar_id(self) -> None:
-        assert _serialize_kuzu_id(42) == "42"
-        assert _serialize_kuzu_id("abc") == "abc"
+        assert _serialize_ladybug_id(42) == "42"
+        assert _serialize_ladybug_id("abc") == "abc"

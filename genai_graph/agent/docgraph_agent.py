@@ -24,7 +24,7 @@ from typing import Any
 from langchain_core.tools import BaseTool
 from loguru import logger
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.query.document_graph_tools import (
     DocumentGraphError,
     create_document_graph_tools,
@@ -270,7 +270,7 @@ Rules:
     return prompt
 
 
-def _resolve_folder(backend: KuzuBackend, folder_ref: str | None) -> tuple[str | None, str | None]:
+def _resolve_folder(backend: LadybugBackend, folder_ref: str | None) -> tuple[str | None, str | None]:
     """Resolve a folder reference to (folder_id, folder_name); (None, None) when omitted."""
     if not folder_ref:
         return None, None
@@ -333,7 +333,7 @@ def prepare_docgraph_profile(
     folder_resolved_id: str | None = None
     folder_name: str | None = None
     if folder_id:
-        backend = KuzuBackend()
+        backend = LadybugBackend()
         backend.connect(resolved_db)
         try:
             folder_resolved_id, folder_name = _resolve_folder(backend, folder_id)

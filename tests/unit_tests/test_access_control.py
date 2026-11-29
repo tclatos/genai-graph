@@ -9,7 +9,7 @@ from genai_graph.kg.access.base import DefaultPublicAccessControlProvider
 from genai_graph.kg.access.context import UserContext, set_active_user_context
 from genai_graph.kg.access.factory import create_access_control_provider
 from genai_graph.kg.access.yaml_provider import YamlAccessControlProvider
-from genai_graph.kg.backend import KuzuBackend, create_in_memory_backend
+from genai_graph.kg.backend import LadybugBackend, create_in_memory_backend
 from genai_graph.kg.document_graph.ingest import ingest_document_graph
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
 from genai_graph.kg.query.document_graph_tools import (
@@ -128,7 +128,7 @@ def test_document_graph_security_trimming_e2e(tmp_path: Path):
     )
 
     db_path = tmp_path / "test_acl.db"
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(str(db_path))
 
     ingest_document_graph(backend, factory)

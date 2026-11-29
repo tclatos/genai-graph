@@ -1,7 +1,7 @@
 """Converter for Neo4j JSONL exports to Ladybug-compatible JSON files.
 
 Transforms Neo4j JSONL exports into separate JSON files for nodes and relationships
-that can be imported into Ladybug (Kuzu-compatible maintained fork) using COPY FROM statements.
+that can be imported into Ladybug using COPY FROM statements.
 """
 
 from __future__ import annotations
@@ -29,11 +29,10 @@ class ConversionStats(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
-class Neo4jToKuzuConverter:
+class Neo4jToLadybugConverter:
     """Converts Neo4j JSONL exports to Ladybug-compatible JSON files.
 
-    Note: Ladybug is a maintained fork of Kuzu with full API compatibility.
-    The generated JSON files are compatible with both Kuzu and Ladybug databases.
+    The generated JSON files are compatible with Ladybug databases.
     """
 
     def __init__(self, jsonl_path: str | Path) -> None:
@@ -55,7 +54,7 @@ class Neo4jToKuzuConverter:
         output_dir: str | Path,
         analyze_first: bool = True,
     ) -> ConversionStats:
-        """Convert JSONL file to Kuzu-compatible JSON files.
+        """Convert JSONL file to Ladybug-compatible JSON files.
 
         Args:
             output_dir: Directory to write output JSON files.
@@ -72,7 +71,7 @@ class Neo4jToKuzuConverter:
         if analyze_first and self.schema is None:
             self.analyze_schema()
 
-        logger.info("Converting JSONL to Kuzu JSON files in: {}", output_path)
+        logger.info("Converting JSONL to Ladybug JSON files in: {}", output_path)
 
         # First pass: collect all data
         self._collect_data(stats)
@@ -184,12 +183,16 @@ class Neo4jToKuzuConverter:
                 self._rel_data[rel_key].append(rel_record)
 
     def _convert_value(self, value: Any) -> Any:
-        """Convert a value to a Kuzu-compatible format."""
+        """Convert a value to a Ladybug-compatible format."""
         if value is None:
             return ""
         if isinstance(value, (dict, list)):
             return json.dumps(value, ensure_ascii=False)
         return value
+
+
+# Backward compatibility alias
+Neo4jToKuzuConverter = Neo4jToLadybugConverter
 
 
 class SubsetCreator:

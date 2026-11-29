@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 
 
 @pytest.fixture
@@ -26,16 +26,16 @@ def temp_db_path() -> Generator[str, None, None]:
 
 
 @pytest.fixture
-def graph_backend(temp_db_path: str) -> Generator[KuzuBackend, None, None]:
-    """Provide a fresh KuzuBackend instance for testing.
+def graph_backend(temp_db_path: str) -> Generator[LadybugBackend, None, None]:
+    """Provide a fresh LadybugBackend instance for testing.
 
     Args:
         temp_db_path: Temporary database path from fixture
 
     Yields:
-        KuzuBackend instance with temporary database
+        LadybugBackend instance with temporary database
     """
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(temp_db_path)
     yield backend
     backend.close()

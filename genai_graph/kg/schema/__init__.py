@@ -10,7 +10,7 @@ This package provides:
 - compiler: Standalone compilation functions (build_model_field_map, etc.)
 """
 
-from genai_graph.kg.schema._helpers import _get_kuzu_type_for_field
+from genai_graph.kg.schema._helpers import _get_kuzu_type_for_field, _get_ladybug_type_for_field
 from genai_graph.kg.schema.compiler import (
     build_model_field_map,
     compile_schema,
@@ -49,6 +49,7 @@ __all__ = [
     "VectorIndexInfo",
     "_find_embedded_field_for_class",
     "_get_kuzu_type_for_field",
+    "_get_ladybug_type_for_field",
     # Compiler
     "build_model_field_map",
     "compile_schema",

@@ -212,7 +212,7 @@ class ParquetCollector(BaseModel):
     """Collects Arrow tables during merge operations for parquet export.
 
     This allows capturing the exact data being merged into the graph,
-    avoiding the need to query it back out (which can hit Kuzu bugs).
+    avoiding the need to query it back out.
 
     Thread-safe: all mutations are protected by a lock so that
     concurrent bundle preparation tasks can safely append data.
@@ -451,7 +451,7 @@ def _format_value_for_cypher(value: Any) -> str:
     Handles strings (with escaping), lists, dicts (as MAP/STRUCT), None,
     booleans, and numbers according to Cypher syntax requirements.
 
-    This representation is compatible with Kuzu (STRUCT fields) and can also
+    This representation is compatible with Ladybug (STRUCT fields) and can also
     be interpreted as nested map properties by future Neo4j backends.
 
     Args:
@@ -489,7 +489,7 @@ def _format_value_for_cypher(value: Any) -> str:
             return "NULL"
 
         # Check if all values are None, empty, or TypedNull - if so, use NULL for the whole struct
-        # This avoids Kuzu creating a struct with only NULL fields
+        # This avoids Ladybug creating a struct with only NULL fields
         def is_null_like(v: Any) -> bool:
             return (
                 v is None
@@ -653,7 +653,7 @@ def _get_columns_for_set_clause(
         exclude_on_match = {"_created_at"}  # Don't update creation timestamp on match
 
     all_columns = [c for c in columns if c != key_field]
-    # Also exclude *_embedding columns from ON MATCH SET: Ladybug (and Kuzu) forbid
+    # Also exclude *_embedding columns from ON MATCH SET: Ladybug forbids
     # updating a property in-place when it is covered by a vector index.
     # Embeddings don't change unless the source text changes, so skipping them on
     # match is correct; a delete_first=true run will recreate them anyway.
@@ -670,11 +670,11 @@ def merge_nodes_batch(
 ) -> NodeMergeResult:
     """Merge multiple nodes using DataFrame-based batch operations.
 
-    Uses Kuzu's LOAD FROM df MERGE capability for efficient batch inserts.
+    Uses Ladybug's LOAD FROM df MERGE capability for efficient batch inserts.
     This is significantly faster than individual MERGE queries.
 
     Args:
-        conn: Graph database connection (kuzu.Connection or KgBackend)
+        conn: Graph database connection (ladybug.Connection or KgBackend)
         nodes: Node data collection
         registry: Node type configuration registry
         context: Optional KgManager for collecting warnings
@@ -710,8 +710,8 @@ def merge_nodes_batch(
         # Get columns for SET clauses
         on_create_cols, on_match_cols = _get_columns_for_set_clause(arrow_table.column_names, primary_key_field)
 
-        # Get the Kuzu connection (handle both KgBackend and raw connection)
-        kuzu_conn = conn.conn if hasattr(conn, "conn") else conn  # type: ignore[union-attr]
+        # Get the database connection (handle both KgBackend and raw connection)
+        ladybug_conn = conn.conn if hasattr(conn, "conn") else conn  # type: ignore[union-attr]
 
         try:
             # Build MERGE query with ON CREATE/ON MATCH SET
@@ -734,7 +734,7 @@ def merge_nodes_batch(
             """
 
             # NOTE: arrow_table is read by name from this frame by Ladybug's LOAD FROM scanner.
-            kuzu_conn.execute(merge_query)
+            ladybug_conn.execute(merge_query)
 
             # Collect Arrow table for parquet export if collector is active.
             # Struct field order is already baked into the Arrow schema.
@@ -863,8 +863,8 @@ def merge_relationships_batch(
         }
         rel_groups[group_key].append(rel_data)
 
-    # Get the Kuzu connection
-    kuzu_conn = conn.conn if hasattr(conn, "conn") else conn  # type: ignore[union-attr]
+    # Get the database connection
+    ladybug_conn = conn.conn if hasattr(conn, "conn") else conn  # type: ignore[union-attr]
 
     total_created = 0
 
@@ -913,7 +913,7 @@ def merge_relationships_batch(
         before = _count_relationships(conn, rel_name)
         try:
             if property_cols:
-                # Kuzu's LOAD FROM doesn't support inline property assignment
+                # Ladybug's LOAD FROM doesn't support inline property assignment
                 # in MERGE for relationships. Use row-by-row creation with SET.
                 prop_cols_list = sorted(property_cols)
                 for row in row_data:
@@ -940,7 +940,7 @@ def merge_relationships_batch(
                             params[param_name] = val
                     if set_parts:
                         merge_q += " SET " + ", ".join(set_parts)
-                    kuzu_conn.execute(merge_q, parameters=params)
+                    ladybug_conn.execute(merge_q, parameters=params)
             else:
                 # No properties: a single LOAD FROM with inline ``{key: col}``
                 # node patterns — each endpoint is a point lookup, so there is no
@@ -971,7 +971,7 @@ def merge_relationships_batch(
                         MERGE (from)-[:{rel_name}]->(to)
                     """
                     try:
-                        kuzu_conn.execute(merge_rel_query)
+                        ladybug_conn.execute(merge_rel_query)
                     except Exception as batch_err:
                         logger.warning(
                             f"Batch LOAD FROM failed for {rel_name} ({len(chunk)} rows): {batch_err}; falling back to point merges"
@@ -984,7 +984,7 @@ def merge_relationships_batch(
                                       (to:{to_type} {{{to_key_field}: $to_id}})
                                 MERGE (from)-[:{rel_name}]->(to)
                             """
-                            kuzu_conn.execute(point_q, parameters={"from_id": f_id, "to_id": t_id})
+                            ladybug_conn.execute(point_q, parameters={"from_id": f_id, "to_id": t_id})
             total_created += max(0, _count_relationships(conn, rel_name) - before)
 
             # Collect Arrow table for parquet export if collector is active

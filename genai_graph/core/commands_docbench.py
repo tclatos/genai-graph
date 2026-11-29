@@ -141,10 +141,10 @@ class DocBenchCommands(CliTopCommand):
                 run_document_graph_tui(resolved_db)
                 return
 
-            from genai_graph.kg.backend import KuzuBackend
+            from genai_graph.kg.backend import LadybugBackend
             from genai_graph.kg.query.document_graph_tools import get_document_toc, render_toc_outline
 
-            backend = KuzuBackend()
+            backend = LadybugBackend()
             backend.connect(resolved_db)
             rows = get_document_toc(backend, document)
             if not rows:
@@ -192,10 +192,10 @@ class DocBenchCommands(CliTopCommand):
         ) -> None:
             """List ingested documents in the Document Graph."""
             resolved_db = _resolve_db_path(db_path, profile=profile)
-            from genai_graph.kg.backend import KuzuBackend
+            from genai_graph.kg.backend import LadybugBackend
             from genai_graph.kg.query.document_graph_tools import list_documents, resolve_folder_id
 
-            backend = KuzuBackend()
+            backend = LadybugBackend()
             backend.connect(resolved_db)
             folder_id = resolve_folder_id(backend, folder) if folder else None
             rows = list_documents(backend, folder_id=folder_id)

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import ingest_document_graph
 from genai_graph.kg.document_graph.summarize import (
     DocumentIndex,
@@ -90,7 +90,7 @@ def md_corpus(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def ingested_backend(graph_backend: KuzuBackend, md_corpus: Path) -> KuzuBackend:
+def ingested_backend(graph_backend: LadybugBackend, md_corpus: Path) -> LadybugBackend:
     ingest_document_graph(graph_backend, DocumentGraphFactory(sources=[str(md_corpus)]))
     return graph_backend
 
@@ -108,15 +108,15 @@ def ingested_db_path(temp_db_path: str, md_corpus: Path) -> str:
     ingest-time backend must be closed first to keep a single ``Database`` object
     on the file during the parallel run.
     """
-    backend = KuzuBackend()
+    backend = LadybugBackend()
     backend.connect(temp_db_path)
     ingest_document_graph(backend, DocumentGraphFactory(sources=[str(md_corpus)]))
     backend.close()
     return temp_db_path
 
 
-def _open_backend(db_path: str) -> KuzuBackend:
-    backend = KuzuBackend()
+def _open_backend(db_path: str) -> LadybugBackend:
+    backend = LadybugBackend()
     backend.connect(db_path)
     return backend
 
@@ -124,7 +124,7 @@ def _open_backend(db_path: str) -> KuzuBackend:
 @pytest.mark.integration
 @pytest.mark.usefixtures("fake_llm")
 class TestSummarizeDocument:
-    def test_every_section_gets_a_description(self, ingested_backend: KuzuBackend) -> None:
+    def test_every_section_gets_a_description(self, ingested_backend: LadybugBackend) -> None:
         result = summarize_document(ingested_backend, "alpha.md")
 
         assert result.llm_calls == 1
@@ -135,7 +135,7 @@ class TestSummarizeDocument:
         assert all(r["description"] for r in described)
         assert all(r["summary_source"] == "llm" for r in described)
 
-    def test_no_section_summary_holds_raw_markdown(self, ingested_backend: KuzuBackend) -> None:
+    def test_no_section_summary_holds_raw_markdown(self, ingested_backend: LadybugBackend) -> None:
         """The old implementation dumped raw section text into `summary`; it must not come back."""
         summarize_document(ingested_backend, "alpha.md")
 
@@ -145,7 +145,7 @@ class TestSummarizeDocument:
                 assert "#" not in value
                 assert "\n" not in value
 
-    def test_short_sections_get_no_summary(self, ingested_backend: KuzuBackend) -> None:
+    def test_short_sections_get_no_summary(self, ingested_backend: LadybugBackend) -> None:
         summarize_document(ingested_backend, "beta.md", SummarizationConfig(summary_min_tokens=100_000))
 
         rows = get_document_toc(ingested_backend, "beta.md")
@@ -154,14 +154,14 @@ class TestSummarizeDocument:
         assert all(r["summary"] is None for r in described)
         assert all(r["description"] for r in described)
 
-    def test_large_sections_also_get_a_summary(self, ingested_backend: KuzuBackend) -> None:
+    def test_large_sections_also_get_a_summary(self, ingested_backend: LadybugBackend) -> None:
         summarize_document(ingested_backend, "alpha.md", SummarizationConfig(summary_min_tokens=1))
 
         rows = get_document_toc(ingested_backend, "alpha.md")
         described = [r for r in rows if int(r["level"]) > 0]  # type: ignore[union-attr]
         assert all(r["summary"] for r in described)
 
-    def test_document_description_and_summary_are_set(self, ingested_backend: KuzuBackend) -> None:
+    def test_document_description_and_summary_are_set(self, ingested_backend: LadybugBackend) -> None:
         summarize_document(ingested_backend, "alpha.md")
 
         doc = get_document(ingested_backend, "alpha.md")
@@ -169,19 +169,19 @@ class TestSummarizeDocument:
         assert doc["description"] == "Description of alpha.md."
         assert doc["summary"] == "Summary of alpha.md."
 
-    def test_already_summarized_is_skipped_without_force(self, ingested_backend: KuzuBackend) -> None:
+    def test_already_summarized_is_skipped_without_force(self, ingested_backend: LadybugBackend) -> None:
         assert not summarize_document(ingested_backend, "alpha.md").already_summarized
         second = summarize_document(ingested_backend, "alpha.md")
         assert second.already_summarized
         assert second.llm_calls == 0
 
-    def test_force_resummarizes(self, ingested_backend: KuzuBackend) -> None:
+    def test_force_resummarizes(self, ingested_backend: LadybugBackend) -> None:
         summarize_document(ingested_backend, "alpha.md")
         forced = summarize_document(ingested_backend, "alpha.md", force=True)
         assert not forced.already_summarized
         assert forced.llm_calls == 1
 
-    def test_dry_run_makes_no_writes(self, ingested_backend: KuzuBackend) -> None:
+    def test_dry_run_makes_no_writes(self, ingested_backend: LadybugBackend) -> None:
         result = summarize_document(ingested_backend, "alpha.md", dry_run=True)
         assert result.sections_described > 0
 
@@ -210,7 +210,7 @@ class TestSummarizeGraph:
 
 @pytest.mark.integration
 class TestTocYaml:
-    def test_build_toc_tree_nests_by_parent(self, ingested_backend: KuzuBackend) -> None:
+    def test_build_toc_tree_nests_by_parent(self, ingested_backend: LadybugBackend) -> None:
         tree = build_toc_tree(get_document_toc(ingested_backend, "alpha.md"))  # type: ignore[arg-type]
 
         assert {n["title"] for n in tree} == {"Alpha Guide"}
@@ -219,12 +219,12 @@ class TestTocYaml:
         installation = next(c for c in alpha["sections"] if c["title"] == "Installation")
         assert any(gc["title"] == "Advanced install" for gc in installation["sections"])
 
-    def test_max_level_prunes_deep_sections(self, ingested_backend: KuzuBackend) -> None:
+    def test_max_level_prunes_deep_sections(self, ingested_backend: LadybugBackend) -> None:
         tree = build_toc_tree(get_document_toc(ingested_backend, "alpha.md"), max_level=2)  # type: ignore[arg-type]
         installation = next(c for c in tree[0]["sections"] if c["title"] == "Installation")
         assert "sections" not in installation  # the level-3 child is pruned
 
-    def test_document_toc_yaml_includes_descriptions(self, ingested_backend: KuzuBackend, fake_llm: None) -> None:
+    def test_document_toc_yaml_includes_descriptions(self, ingested_backend: LadybugBackend, fake_llm: None) -> None:
         summarize_document(ingested_backend, "alpha.md")
         payload = yaml.safe_load(document_toc_yaml(ingested_backend, "alpha.md"))
 
@@ -232,7 +232,7 @@ class TestTocYaml:
         assert payload["description"] == "Description of alpha.md."
         assert payload["sections"][0]["description"].startswith("Description of ")
 
-    def test_document_toc_yaml_omits_summaries_by_default(self, ingested_backend: KuzuBackend, fake_llm: None) -> None:
+    def test_document_toc_yaml_omits_summaries_by_default(self, ingested_backend: LadybugBackend, fake_llm: None) -> None:
         summarize_document(ingested_backend, "alpha.md", SummarizationConfig(summary_min_tokens=1))
 
         default = yaml.safe_load(document_toc_yaml(ingested_backend, "alpha.md"))

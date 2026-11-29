@@ -9,7 +9,7 @@ This module contains only knowledge-graph-domain helpers:
 - Optional BAML description loading (injectable via ``baml_file_map`` parameter)
 - Node / field / relation description extraction (uses GraphNode API)
 - Enum collection from a GraphSchema
-- Kuzu/Ladybug type mapping
+- Ladybug type mapping
 """
 
 from __future__ import annotations
@@ -116,12 +116,12 @@ def _collect_used_enums(schema: Any) -> set[type]:
 
 
 # ---------------------------------------------------------------------------
-# Kuzu / Ladybug type mapping
+# Ladybug type mapping
 # ---------------------------------------------------------------------------
 
 
-def _get_kuzu_type_for_field(annotation: Any) -> str:
-    """Map a Python type annotation to a Kuzu/Ladybug type string."""
+def _get_ladybug_type_for_field(annotation: Any) -> str:
+    """Map a Python type annotation to a Ladybug type string."""
     import types
     import typing
 
@@ -142,7 +142,7 @@ def _get_kuzu_type_for_field(annotation: Any) -> str:
         if inner_args:
             if inner_args[0] is float:
                 return "FLOAT[]"
-            return f"{_get_kuzu_type_for_field(inner_args[0]).rstrip('[]')}[]"
+            return f"{_get_ladybug_type_for_field(inner_args[0]).rstrip('[]')}[]"
         return "STRING[]"
 
     if origin is dict:
@@ -161,6 +161,10 @@ def _get_kuzu_type_for_field(annotation: Any) -> str:
     if hasattr(actual, "__name__"):
         return f"STRUCT:{actual.__name__}"
     return "STRING"
+
+
+# Backward compatibility alias
+_get_kuzu_type_for_field = _get_ladybug_type_for_field
 
 
 # ---------------------------------------------------------------------------

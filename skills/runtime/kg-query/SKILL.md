@@ -103,7 +103,7 @@ ORDER BY distance LIMIT 10
 
 `$query_vector` is a runtime parameter — the `kg_cypher_query` tool embeds the user question
 and injects it when the placeholder is present. The schema JSON's `### Vector-Indexed Fields`
-section tells the model which indexes exist. Kuzu returns cosine **distance**
+section tells the model which indexes exist. Ladybug returns cosine **distance**
 (lower = more similar); `SimilarityFactory` converts it to similarity.
 
 ## 5. Document Graph navigation tools

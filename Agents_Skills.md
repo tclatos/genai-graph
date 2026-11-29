@@ -42,7 +42,7 @@ The Neo4j factory auto-generates `mapped_props["id"]` from `key_field` (see `neo
 
 ### Decision: choose the canonical name
 
-- The canonical class `__name__` determines the Kuzu table name.
+- The canonical class `__name__` determines the Ladybug table name.
 - If one type comes from BAML (auto-generated), the canonical class **must** keep the same `__name__` as the BAML type, because we extend it (like `Customer(BamlCustomer)`).
 - So if BAML defines `Partner`, the canonical name is `Partner` — not `TechnologyPartner`.
 
@@ -168,7 +168,7 @@ assert mapping.node_class.__name__ == "Partner"
 1. Add the field to the Pydantic model (with `| None = None` default if optional).
 2. Add the mapping in `property_mappings`: `{"neo4jPropertyName": "pydantic_field"}`.
 3. If the field should be searchable, add to `index_fields`.
-4. Run tests. On next `kg create`, Kuzu will `ALTER TABLE ADD` the new column automatically.
+4. Run tests. On next `kg create`, Ladybug will `ALTER TABLE ADD` the new column automatically.
 
 ### For BAML factories
 

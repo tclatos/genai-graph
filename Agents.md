@@ -181,21 +181,20 @@ class QueryInput(BaseModel):
 
 ## Knowledge Graph Backend
 
-This project uses **Ladybug** as the graph database backend. Ladybug is a maintained fork of Kuzu with full API compatibility and identical Cypher query support.
+This project uses **Ladybug** as the graph database backend with full Cypher query support.
 
 ### Important Notes for LLM Integration
 
-- Ladybug and Kuzu databases are fully compatible at the data and schema level
-- All Cypher queries work identically on both platforms
-- Existing Kuzu knowledge base documents and examples can be used directly
-- The `KuzuBackend` class in `genai_graph/kg/backend.py` has been updated to use Ladybug
-- JSON import/export formats are identical between the two systems
+- Ladybug provides an embedded, vectorized Cypher graph engine that runs in-process with a single database file
+- All Cypher queries run with full openCypher dialect support
+- The `LadybugBackend` class in `genai_graph/kg/backend.py` provides the backend implementation
+- JSON import/export formats support fast bulk loading via `COPY FROM`
 
 ### Resources
 
 - **Ladybug Repository**: https://github.com/LadybugDB/ladybug
 - **Ladybug Documentation**: Available in the GitHub repository
-- **Cypher Query Support**: Full Cypher dialect support (compatible with Kuzu syntax)
+- **Cypher Query Support**: Full Cypher dialect support
 - **Neo4j Import**: Use the `cli neo4j import` command to convert Neo4j exports to Ladybug format
 
 ## Workflow Integration

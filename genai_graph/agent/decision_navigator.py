@@ -32,7 +32,7 @@ from genai_tk.core.factories.decision_model_factory import get_decision_model
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
-from genai_graph.kg.backend import KgBackend, KuzuBackend
+from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.connections import release_connection
 from genai_graph.kg.query.document_graph_tools import (
     _connect,
@@ -316,7 +316,7 @@ class DecisionNavigator:
 
     def _backend(self) -> KgBackend:
         """Return the (thread-local, connection-cached) graph backend."""
-        return _connect(self.db_path) if self.db_path else KuzuBackend()
+        return _connect(self.db_path) if self.db_path else LadybugBackend()
 
     # -- state composition ---------------------------------------------------
 

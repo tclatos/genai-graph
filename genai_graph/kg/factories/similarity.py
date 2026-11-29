@@ -17,7 +17,7 @@ from typing import Any, Literal
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from genai_graph.kg.backend import KgBackend, KuzuBackend
+from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.factories.base import KgFactory
 from genai_graph.kg.schema.core import GraphSchema
 
@@ -28,7 +28,7 @@ class SimilaritySpec(BaseModel):
     Declares both the **graph semantics** (which node is the relationship
     source/target) and the **query strategy** (which side to iterate over).
 
-    Field format: ``"NodeClass.field_name"`` using the Pydantic/Kuzu
+    Field format: ``"NodeClass.field_name"`` using the Pydantic/Ladybug
     snake_case field name.  The factory appends ``_embedding`` and ``_index``
     suffixes automatically.
 
@@ -85,7 +85,7 @@ class SimilarityFactory(KgFactory):
 
     Subclasses must implement :meth:`build_schema` to declare the node types
     and the target relationship (with ``properties={"similarity_score": float}``
-    to declare the DOUBLE column in Kuzu).
+    to declare the DOUBLE column in Ladybug).
 
     Similarity computation is triggered by :meth:`compute_similarities` after
     all HNSW vector indexes have been created (i.e. after
@@ -131,7 +131,7 @@ class SimilarityFactory(KgFactory):
         return table.strip(), field.strip(), f"{field.strip()}_index"
 
     def _pk_field_for(self, table_name: str) -> str:
-        """Derive the Kuzu primary key field name for a node class from the schema.
+        """Derive the Ladybug primary key field name for a node class from the schema.
 
         ``AUTO_ID`` and callable ``key_from`` use the internal ``id`` field;
         a plain string ``key_from`` is used directly (e.g. ``"code"`` for L3).
@@ -181,17 +181,17 @@ class SimilarityFactory(KgFactory):
         In both cases the graph relationship direction is always
         ``(from)-[:relationship]->(to)`` as declared in the spec.
 
-        Kuzu reports cosine *distance* (``1 - similarity``); this method
+        Ladybug reports cosine *distance* (``1 - similarity``); this method
         converts it back to cosine *similarity* before applying the threshold.
 
         Args:
-            backend: Active KgBackend.  Must be a :class:`KuzuBackend`.
+            backend: Active KgBackend.  Must be a :class:`LadybugBackend`.
 
         Returns:
             :class:`SimilarityResult` with creation statistics.
         """
-        if not isinstance(backend, KuzuBackend):
-            logger.warning("SimilarityFactory.compute_similarities requires KuzuBackend; skipping {}", self.name)
+        if not isinstance(backend, LadybugBackend):
+            logger.warning("SimilarityFactory.compute_similarities requires LadybugBackend; skipping {}", self.name)
             return SimilarityResult(factory_name=self.name)
 
         total_created = 0
@@ -272,7 +272,7 @@ class SimilarityFactory(KgFactory):
                     if distance is None or idx_node_id is None:
                         continue
 
-                    # Kuzu reports cosine distance (1 - similarity); convert back
+                    # Ladybug reports cosine distance (1 - similarity); convert back
                     similarity = self._combine_scores([1.0 - float(distance)], spec.combiner)
                     if similarity < spec.threshold:
                         continue
@@ -324,7 +324,7 @@ class SimilarityFactory(KgFactory):
 
     @staticmethod
     def _insert_similarity_rel(
-        backend: KuzuBackend,
+        backend: LadybugBackend,
         rel_name: str,
         from_table: str,
         from_node_id: Any,
@@ -337,7 +337,7 @@ class SimilarityFactory(KgFactory):
         """Insert a single similarity relationship using a MATCH ... CREATE pattern.
 
         Args:
-            backend: KuzuBackend instance.
+            backend: LadybugBackend instance.
             rel_name: Relationship type name.
             from_table: Source node table name.
             from_node_id: Primary key value of the source node.

@@ -98,11 +98,11 @@ Use `DocumentGraphFactory` to ingest a Markdown corpus as a navigable
 embeddings):
 
 ```python
-from genai_graph.kg.backend import KuzuBackend
+from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import ingest_document_graph
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
 
-backend = KuzuBackend()
+backend = LadybugBackend()
 backend.connect("./data/kg/tree.db")
 
 factory = DocumentGraphFactory(sources=["data/reports"], include=["*.md"])

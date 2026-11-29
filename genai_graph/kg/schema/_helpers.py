@@ -17,7 +17,6 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, get_args, get_origin
 
-from genai_tk.extra.structured.baml_util import parse_baml_content
 from genai_tk.utils.pydantic_utils.common import get_class_description, get_field_description, humanize_type
 
 # Re-export so existing callers in this package don't need updating.
@@ -26,35 +25,13 @@ _humanize_type_compact = humanize_type
 
 
 # ---------------------------------------------------------------------------
-# BAML description loading (injectable; project passes its own baml_file_map)
+# Description loading (fallback empty dict when BAML is not present)
 # ---------------------------------------------------------------------------
 
 
 def _parse_baml_descriptions(baml_file_map: dict[str, str] | None = None) -> dict[str, Any]:
-    """Parse ``@description`` annotations from BAML files.
-
-    Args:
-        baml_file_map: Optional mapping of filename → BAML content.  When
-            ``None`` or empty, an empty description dict is returned so that
-            downstream enrichment gracefully falls back to Pydantic
-            ``Field(description=...)`` and docstrings.
-
-    Returns:
-        Dict with keys ``classes``, ``fields``, ``enums``.
-    """
-    classes: dict[str, str] = {}
-    fields: dict[str, dict[str, str]] = {}
-    enums: dict[str, dict[str, str]] = {}
-
-    if not baml_file_map:
-        return {"classes": classes, "fields": fields, "enums": enums}
-
-    excluded = {"clients.baml", "generators.baml"}
-    for filename, content in baml_file_map.items():
-        if filename not in excluded:
-            parse_baml_content(content, classes, fields, enums)
-
-    return {"classes": classes, "fields": fields, "enums": enums}
+    """Return description mapping (empty dict for LinkML/Pydantic schemas)."""
+    return {"classes": {}, "fields": {}, "enums": {}}
 
 
 # ---------------------------------------------------------------------------

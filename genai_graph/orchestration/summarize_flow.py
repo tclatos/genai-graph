@@ -23,7 +23,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from genai_tk.workflow.registry import workflow
 from prefect import flow, task
 
 
@@ -96,7 +95,6 @@ def summarize_document_graph_flow(
     return {"db_path": db_path, **result}
 
 
-@workflow(name="document_graph_summarize", description="Summarize sections and documents in a Document Graph")
 def document_graph_summarize_step(
     *,
     db_path: str,

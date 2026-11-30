@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from genai_tk.workflow.registry import workflow
 from prefect import flow
 
 if TYPE_CHECKING:
@@ -128,7 +127,6 @@ def document_graph_flow(
     }
 
 
-@workflow(name="document_graph_build", description="Build a Document Graph from a corpus")
 def document_graph_build_step(
     *,
     sources: list[str],

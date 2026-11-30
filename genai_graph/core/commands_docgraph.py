@@ -68,8 +68,8 @@ def _resolve_db_path(db_path: str | None = None, profile: str = "default") -> st
         return resolved
 
     console.print(
-        f"[red]Error: No database path provided and no docgraph_profiles.{profile}.paths.kg_db or graph_db.default configured.[/red]\n"
-        f"  Use --db <path>, --profile <name>, or add docgraph_profiles to your config/docgraph.yaml."
+        f"[red]Error: No database path provided and no docgraph.{profile}.paths.kg_db or graph_db.default configured.[/red]\n"
+        f"  Use --db <path>, --profile <name>, or add a 'docgraph:' section to your config/docgraph.yaml."
     )
     raise typer.Exit(1)
 
@@ -159,38 +159,57 @@ class DocGraphCommands(CliTopCommand):
             """
             _validate_force(force)
 
-            from genai_tk.workflow.executor import execute_workflow
-            from genai_tk.workflow.resolver import (
-                WorkflowResolutionError,
-                parse_cli_overrides,
-                resolve_workflow_invocation,
-            )
+            from genai_tk.workflow.config import parse_cli_overrides
+
+            from genai_graph.kg.manager import get_kg_manager
+            from genai_graph.orchestration.workflow_steps import build_kg_profile
 
             cli_overrides: dict[str, Any] = parse_cli_overrides(set_values) if set_values else {}
-            cli_overrides.setdefault("force_stage", force)
-            cli_overrides.setdefault("delete_first", delete_first)
-            cli_overrides.setdefault("export_html", export_html)
-            if source:
-                cli_overrides["sources"] = list(source)
+            eff_force = cli_overrides.get("force_stage", force)
+            eff_delete = bool(cli_overrides.get("delete_first", delete_first))
+            eff_export = bool(cli_overrides.get("export_html", export_html))
+            eff_sources = list(source) if source else cli_overrides.get("sources")
+            if isinstance(eff_sources, str):
+                eff_sources = [eff_sources]
 
-            try:
-                invocation = resolve_workflow_invocation(workflow, cli_overrides=cli_overrides)
-            except WorkflowResolutionError as exc:
-                console.print(Panel(str(exc), title=f"Resolution Error: {workflow}", border_style="red"))
-                raise typer.Exit(1) from exc
+            manager = get_kg_manager()
+            if workflow not in manager.ekg_config.kg_configs:
+                avail = ", ".join(sorted(manager.ekg_config.kg_configs.keys())) or "<none>"
+                console.print(
+                    Panel(
+                        f"KG profile '{workflow}' not found in kg_configs. Available: {avail}",
+                        title=f"Resolution Error: {workflow}",
+                        border_style="red",
+                    )
+                )
+                raise typer.Exit(1)
 
-            _render_plan(invocation)
+            _render_plan(
+                workflow,
+                {
+                    "sources": eff_sources or manager.ekg_config.kg_configs[workflow].sources,
+                    "force_stage": eff_force,
+                    "delete_first": eff_delete,
+                    "export_html": eff_export,
+                },
+            )
             if dry_run:
                 console.print(Panel("Dry run complete — no execution performed.", border_style="green"))
                 return
 
             try:
-                results = execute_workflow(invocation)
+                build_kg_profile(
+                    workflow,
+                    delete_first=eff_delete,
+                    export_html=eff_export,
+                    force_stage=eff_force,
+                    sources_override=eff_sources,
+                )
             except Exception as exc:
                 logger.debug("docgraph run error for {}: {}", workflow, exc, exc_info=True)
                 console.print(Panel(str(exc), title=f"docgraph run failed: {workflow}", border_style="red"))
                 raise typer.Exit(1) from exc
-            console.print(f"[green]✓ {workflow}: workflow completed ({len(results)} step(s))[/green]")
+            console.print(f"[green]✓ {workflow}: workflow completed[/green]")
 
         @cli_app.command("build")
         def build(
@@ -1180,23 +1199,14 @@ class DocGraphCommands(CliTopCommand):
         logger.debug("Registered 'docgraph' CLI commands")
 
 
-def _render_plan(invocation: Any) -> None:
+def _render_plan(workflow_name: str, values: dict[str, Any]) -> None:
     """Print a summary table of the resolved workflow plan."""
     import json as _json
-
-    from genai_tk.workflow.models import ResolvedWorkflowInvocation
-
-    if not isinstance(invocation, ResolvedWorkflowInvocation):
-        return
 
     summary = Table(title="Workflow Plan", show_header=True, header_style="bold cyan")
     summary.add_column("Property", style="cyan", no_wrap=True)
     summary.add_column("Value", style="white")
-    summary.add_row("Workflow", invocation.workflow_name)
-    summary.add_row("Profile", invocation.profile_name or "<none>")
-    summary.add_row("Force stage", invocation.force_stage or "<none>")
-    summary.add_row("Steps", str(len(invocation.workflow.steps)))
+    summary.add_row("Profile", workflow_name)
+    summary.add_row("Force stage", str(values.get("force_stage") or "<none>"))
     console.print(summary)
-
-    if invocation.values:
-        console.print(Panel(_json.dumps(invocation.values, indent=2, default=str), title="Effective Values"))
+    console.print(Panel(_json.dumps(values, indent=2, default=str), title="Effective Values"))

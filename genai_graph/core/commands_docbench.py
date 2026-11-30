@@ -44,7 +44,7 @@ class DocBenchCommands(CliTopCommand):
                 str | None,
                 typer.Option(
                     "--db",
-                    help="Path to the Ladybug database file. Uses docgraph_profiles.<profile>.paths.kg_db from config if omitted.",
+                    help="Path to the Ladybug database file. Uses docgraph.<profile>.paths.kg_db from config if omitted.",
                 ),
             ] = None,
             profile: Annotated[

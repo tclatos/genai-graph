@@ -34,36 +34,19 @@ def _extract_root_cause(exc: BaseException) -> str:
     return f"{type(cause).__name__}: {cause}"
 
 
-def _render_kg_plan(invocation: Any) -> None:
-    """Print a summary table of the resolved workflow plan."""
+def _render_kg_plan(profile_name: str, prof: Any, overrides: dict[str, Any]) -> None:
+    """Print a summary table of the resolved KG build plan."""
     import json as _json
 
-    from genai_tk.workflow.models import ResolvedWorkflowInvocation
-
-    if not isinstance(invocation, ResolvedWorkflowInvocation):
-        return
-
-    summary = Table(title="Workflow Plan", show_header=True, header_style="bold cyan")
+    summary = Table(title="KG Build Plan", show_header=True, header_style="bold cyan")
     summary.add_column("Property", style="cyan", no_wrap=True)
     summary.add_column("Value", style="white")
-    summary.add_row("Workflow", invocation.workflow_name)
-    summary.add_row("Profile", invocation.profile_name or "<none>")
-    summary.add_row("Force stage", invocation.force_stage or "<none>")
-    summary.add_row("Steps", str(len(invocation.workflow.steps)))
+    summary.add_row("Profile", profile_name)
+    summary.add_row("Graphs", str(len(getattr(prof, "graphs", []))))
+    imports = getattr(prof, "imports", [])
+    summary.add_row("Imports", ", ".join(imports) if imports else "<none>")
     console.print(summary)
-
-    if invocation.values:
-        console.print(Panel(_json.dumps(invocation.values, indent=2, default=str), title="Effective Values"))
-
-    steps = Table(title="Steps", show_header=True, header_style="bold green")
-    steps.add_column("Id", style="cyan", no_wrap=True)
-    steps.add_column("Invoke", style="white")
-    steps.add_column("Wait For", style="magenta")
-    for step in invocation.workflow.steps:
-        target = step.invoke.target if step.invoke else "-"
-        wait_for = ", ".join(step.wait_for) if step.wait_for else "-"
-        steps.add_row(step.id, target, wait_for)
-    console.print(steps)
+    console.print(Panel(_json.dumps(overrides, indent=2, default=str), title="Effective Options"))
 
 
 def _display_kg_results(profile_name: str, results: dict[str, Any]) -> None:
@@ -148,14 +131,11 @@ class KgCommands(CliTopCommand):
                 cli kg create one_rainbow --dry-run
                 cli kg create one_rainbow --set export_html=false
             """
-            from genai_tk.workflow.executor import execute_workflow
+            from genai_tk.workflow.config import parse_cli_overrides
             from genai_tk.workflow.force import ForceStage
-            from genai_tk.workflow.resolver import (
-                WorkflowResolutionError,
-                list_workflow_names,
-                parse_cli_overrides,
-                resolve_workflow_invocation,
-            )
+
+            from genai_graph.kg.manager import get_kg_manager
+            from genai_graph.orchestration.workflow_steps import build_kg_profile
 
             if force is not None:
                 try:
@@ -165,63 +145,65 @@ class KgCommands(CliTopCommand):
                     console.print(f"[red]Invalid --force stage '{force}'. Choose one of: {stages}[/red]")
                     raise typer.Exit(1) from None
 
-            # Clear parquet caches if requested
             if clear_all_caches:
                 from genai_graph.kg.export.artifacts import clear_all_parquet_caches
 
                 cleared = clear_all_parquet_caches()
                 console.print(f"[bold green]✓[/bold green] Cleared {cleared} parquet cache(s)")
 
-            # Build CLI overrides from convenience flags + raw --set values
             cli_overrides: dict[str, Any] = parse_cli_overrides(set_values) if set_values else {}
-            cli_overrides.setdefault("force_stage", force)
-            cli_overrides.setdefault("delete_first", delete_first)
-            cli_overrides.setdefault("export_html", export_html)
+            eff_force = cli_overrides.get("force_stage", force)
+            eff_delete = bool(cli_overrides.get("delete_first", delete_first))
+            eff_export = bool(cli_overrides.get("export_html", export_html))
 
-            # KG workflows: all workflows except data-prep ones
-            _DATA_PREP = {"office2pdf_documents", "markdownize_documents", "full_kg_pipeline"}
-            all_workflow_names = [n for n in list_workflow_names() if n not in _DATA_PREP]
+            manager = get_kg_manager()
+            all_kg_names = sorted(manager.ekg_config.kg_configs.keys())
 
-            # Determine which workflows to run
             if all_graphs:
-                workflow_names = [n for n in all_workflow_names if n != "kg_build"]
+                workflow_names = all_kg_names
                 if not workflow_names:
-                    console.print("[yellow]No KG workflows found.[/yellow]")
+                    console.print("[yellow]No KG profiles found in kg_configs.[/yellow]")
                     raise typer.Exit(0)
-                console.print(f"[bold]Running all KG workflows:[/bold] {', '.join(workflow_names)}")
+                console.print(f"[bold]Running all KG profiles:[/bold] {', '.join(workflow_names)}")
             elif name:
                 workflow_names = [name]
             else:
-                # No name given: use the default KG manager profile
-                from genai_graph.kg.manager import get_kg_manager
-
-                default = get_kg_manager().profile
+                default = manager.profile
                 workflow_names = [default]
-                console.print(f"[dim]Using default workflow: {default}[/dim]")
+                console.print(f"[dim]Using default KG profile: {default}[/dim]")
 
-            # Run each workflow
             failed: list[tuple[str, str]] = []
             for profile_name in workflow_names:
                 if len(workflow_names) > 1:
                     console.rule(f"[cyan]{profile_name}[/cyan]")
 
-                try:
-                    invocation = resolve_workflow_invocation(profile_name, cli_overrides=cli_overrides)
-                except WorkflowResolutionError as exc:
-                    console.print(Panel(str(exc), title=f"Resolution Error: {profile_name}", border_style="red"))
+                if profile_name not in manager.ekg_config.kg_configs:
+                    avail = ", ".join(all_kg_names) or "<none>"
+                    msg = f"KG profile '{profile_name}' not found in kg_configs. Available: {avail}"
+                    console.print(Panel(msg, title=f"Resolution Error: {profile_name}", border_style="red"))
                     if len(workflow_names) == 1:
-                        raise typer.Exit(1) from exc
-                    failed.append((profile_name, str(exc)))
+                        raise typer.Exit(1)
+                    failed.append((profile_name, msg))
                     continue
 
-                _render_kg_plan(invocation)
+                prof = manager.ekg_config.kg_configs[profile_name]
+                _render_kg_plan(
+                    profile_name,
+                    prof,
+                    {"force_stage": eff_force, "delete_first": eff_delete, "export_html": eff_export},
+                )
 
                 if dry_run:
                     continue
 
                 try:
-                    results = execute_workflow(invocation)
-                    _display_kg_results(profile_name, results)
+                    result = build_kg_profile(
+                        profile_name,
+                        delete_first=eff_delete,
+                        export_html=eff_export,
+                        force_stage=eff_force,
+                    )
+                    _display_kg_results(profile_name, {profile_name: result})
                 except Exception as exc:
                     root_cause = _extract_root_cause(exc)
                     logger.debug("KG creation error for {}: {}", profile_name, exc, exc_info=True)

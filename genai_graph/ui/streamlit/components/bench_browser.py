@@ -25,23 +25,8 @@ from genai_graph.ui.textual.apps.bench_tui import BenchQuestionDetail, load_benc
 
 def discover_bench_profiles(config_path: Path | str | None = None) -> list[str]:
     """Discover available benchmark profiles from bench.yaml or global config."""
-    profiles: list[str] = []
-    p = Path(config_path) if config_path else Path("config/bench.yaml")
-    if p.exists():
-        try:
-            import yaml
-
-            data = yaml.safe_load(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                p_dict = data.get("profiles", {})
-                if isinstance(p_dict, dict):
-                    profiles.extend(p_dict.keys())
-        except Exception:
-            pass
-
-    if not profiles:
-        profiles = ["default"]
-    return sorted(set(profiles))
+    profiles = BenchConfig.list_profiles(config_path=config_path)
+    return sorted(set(profiles)) if profiles else ["default"]
 
 
 # ---------------------------------------------------------------------------

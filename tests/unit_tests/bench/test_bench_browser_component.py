@@ -89,7 +89,8 @@ def test_compute_bench_metrics_mixed() -> None:
 def test_discover_bench_profiles(tmp_path: Path) -> None:
     """Discovers configured profile keys from YAML config."""
     yaml_content = """
-profiles:
+bench:
+  _model: genai_graph.bench.config.BenchConfig
   decision_fast:
     agent_llm: glm_5.3_flash
   default:

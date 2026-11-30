@@ -51,8 +51,6 @@ from genai_graph.bench.config import (
     load_bench_profile,
     load_docgraph_profile,
     load_env,
-    load_raw_bench_yaml,
-    load_raw_docgraph_yaml,
     resolve_visualization_config,
 )
 from genai_graph.bench.flows import (
@@ -138,8 +136,6 @@ __all__ = [
     "load_existing_runs",
     "load_existing_scores",
     "load_hf_dataset_to_pandas",
-    "load_raw_bench_yaml",
-    "load_raw_docgraph_yaml",
     "markdownize_doc_task",
     "markdownize_flow",
     "markdownize_target",

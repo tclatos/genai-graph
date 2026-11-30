@@ -54,35 +54,15 @@ from genai_graph.ui.streamlit.components.docgraph_view import (
 
 
 def _get_configured_profiles() -> list[str]:
-    """Discover available DocGraph profiles from docgraph.yaml and global configuration."""
-    profiles: list[str] = []
+    """Discover available DocGraph profiles via ``DocGraphProfileConfig``."""
+    from genai_graph.bench.config import DocGraphProfileConfig
 
-    # 1. Read config/docgraph.yaml
-    try:
-        from genai_graph.bench.config import list_docgraph_profiles
-
-        profs = list_docgraph_profiles()
-        if profs:
-            profiles.extend(profs.keys())
-    except Exception as exc:
-        logger.debug("Could not read docgraph_profiles from docgraph.yaml: {}", exc)
-
-    # 2. Read global_config()
-    try:
-        from genai_tk.config_mgmt.config_mngr import global_config
-
-        cfg = global_config()
-        p_dict = cfg.get("docgraph_profiles", None)
-        if isinstance(p_dict, dict) or hasattr(p_dict, "keys"):
-            profiles.extend(p_dict.keys())
-    except Exception as exc:
-        logger.debug("Could not load docgraph_profiles from global config: {}", exc)
-
+    profiles = DocGraphProfileConfig.list_profiles()
     if not profiles:
-        profiles = ["default"]
-    elif "default" not in profiles:
-        profiles.insert(0, "default")
-    return sorted(set(profiles))
+        return ["default"]
+    if "default" not in profiles:
+        return ["default", *profiles]
+    return profiles
 
 
 def _init_session_state() -> None:

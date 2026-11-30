@@ -41,82 +41,29 @@ _PACKAGE_SKILLS_DIR = str(Path(__file__).resolve().parent / "skills")
 
 
 def find_docgraph_db_path(profile: str = "default") -> str | None:
-    """Search for database path in docgraph_profiles, paths.kg_db, or graph_db.default.
+    """Resolve database path from ``docgraph.<profile>.paths.kg_db``, ``graph_db.default``, or ``paths.kg_db``."""
+    from genai_tk.config_mgmt.file_patterns import resolve_config_path
 
-    Checks:
-    1. global_config(): ``docgraph_profiles.<profile>.paths.kg_db`` / ``path.kg_db`` / ``kg_db``
-    2. config/docgraph.yaml: ``docgraph_profiles.<profile>.paths.kg_db`` / ``path.kg_db``
-    3. global_config(): ``graph_db.default`` / ``paths.kg_db``
-    """
+    # 1. Profiled DocGraph config (`docgraph` section via ConfigModel)
     try:
-        from genai_tk.config_mgmt.file_patterns import resolve_config_path
-    except ImportError:
+        from genai_graph.bench.config import DocGraphProfileConfig
 
-        def resolve_config_path(p: str) -> str:  # type: ignore[misc]
-            return str(Path(p).expanduser())
+        if profile in DocGraphProfileConfig.list_profiles():
+            dg = DocGraphProfileConfig.from_profile(profile)
+            if dg.paths.kg_db:
+                return dg.paths.kg_db
+    except Exception:
+        pass
 
-    # 1. Try global_config()
+    # 2. Fallbacks in global_config(): graph_db.default or paths.kg_db
     try:
         from genai_tk.config_mgmt.config_mngr import global_config
 
         cfg = global_config()
-
-        # Dot-notation lookup
-        for key in (
-            f"docgraph_profiles.{profile}.paths.kg_db",
-            f"docgraph_profiles.{profile}.path.kg_db",
-            f"docgraph_profiles.{profile}.kg_db",
-        ):
-            val = cfg.get(key, None)
+        for fallback_key in ("graph_db.default", "paths.kg_db"):
+            val = cfg.get_str(fallback_key, default=None)
             if val:
-                return resolve_config_path(str(val))
-
-        # DictConfig / dict lookup
-        profiles = cfg.get("docgraph_profiles", None)
-        if isinstance(profiles, dict) or hasattr(profiles, "get"):
-            p_data = profiles.get(profile, {})
-            if isinstance(p_data, dict) or hasattr(p_data, "get"):
-                paths = p_data.get("paths") if hasattr(p_data, "get") else getattr(p_data, "paths", None)
-                if not paths and (isinstance(p_data, dict) or hasattr(p_data, "get")):
-                    paths = p_data.get("path")
-                if isinstance(paths, dict) or hasattr(paths, "get"):
-                    kg_db = paths.get("kg_db")
-                    if kg_db:
-                        return resolve_config_path(str(kg_db))
-                elif isinstance(p_data, dict) and p_data.get("kg_db"):
-                    return resolve_config_path(str(p_data["kg_db"]))
-    except Exception:
-        pass
-
-    # 2. Try loading config/docgraph.yaml directly
-    try:
-        from genai_graph.bench.config import load_raw_docgraph_yaml
-
-        raw = load_raw_docgraph_yaml()
-        profiles = raw.get("docgraph_profiles", {}) or {}
-        if profile in profiles:
-            p_data = profiles[profile] or {}
-            paths = p_data.get("paths") or p_data.get("path") or {}
-            if isinstance(paths, dict):
-                kg_db = paths.get("kg_db")
-                if kg_db:
-                    return resolve_config_path(str(kg_db))
-            if p_data.get("kg_db"):
-                return resolve_config_path(str(p_data.get("kg_db")))
-    except Exception:
-        pass
-
-    # 3. Fallbacks: graph_db.default or top-level paths.kg_db
-    try:
-        from genai_tk.config_mgmt.config_mngr import global_config
-
-        cfg = global_config()
-        default_db = cfg.get("graph_db.default", None)
-        if default_db:
-            return resolve_config_path(str(default_db))
-        top_kg_db = cfg.get("paths.kg_db", None) or cfg.get("path.kg_db", None)
-        if top_kg_db:
-            return resolve_config_path(str(top_kg_db))
+                return resolve_config_path(val)
     except Exception:
         pass
 
@@ -124,7 +71,7 @@ def find_docgraph_db_path(profile: str = "default") -> str | None:
 
 
 def resolve_db_path(db_path: str | None = None, profile: str = "default") -> str:
-    """Return *db_path* or the configured ``docgraph_profiles.<profile>.paths.kg_db`` / ``graph_db.default``.
+    """Return *db_path* or the configured ``docgraph.<profile>.paths.kg_db`` / ``graph_db.default``.
 
     Raises:
         DocumentGraphError: When no path is given and no default is configured.
@@ -137,7 +84,7 @@ def resolve_db_path(db_path: str | None = None, profile: str = "default") -> str
         return resolved
 
     raise DocumentGraphError(
-        f"No database path provided and no `docgraph_profiles.{profile}.paths.kg_db` or `graph_db.default` configured. "
+        f"No database path provided and no `docgraph.{profile}.paths.kg_db` or `graph_db.default` configured. "
         "Pass --db <path>, --profile <name>, or configure docgraph_profiles in config/docgraph.yaml."
     )
 

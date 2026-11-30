@@ -16,6 +16,7 @@
 #   md_output_dir: str   # common Markdown staging directory
 #
 ingest_routes:
+  _model: genai_tk.workflow.routing.models.IngestRouteTable
 
   default:
     description: >
@@ -23,7 +24,7 @@ ingest_routes:
       profile), git repositories through git_repo flow, web pages through
       the Tavily fetcher, and everything else — including pre-existing
       Markdown — through the markdownize flow, which copies Markdown files unchanged.
-    default: markdownize_documents
+    default: genai_tk.workflow.markdownize.markdownize_flow
     routes:
       - pathspec: "https://github.com/**"
         workflow: genai_tk.workflow.prefect.flows.git_repo_flow.git_repo_flow
@@ -46,7 +47,7 @@ ingest_routes:
 
   web_bs:
     description: "Same as 'default' but web pages are fetched locally (httpx + BeautifulSoup) instead of via the Tavily API"
-    default: markdownize_documents
+    default: genai_tk.workflow.markdownize.markdownize_flow
     routes:
       - pathspec: "https://**"
         workflow: genai_tk.workflow.prefect.flows.web_page_flow.web_page_flow
@@ -55,4 +56,4 @@ ingest_routes:
 
   files_only:
     description: "Local files only — no URL fetching; everything goes through markdownize"
-    default: markdownize_documents
+    default: genai_tk.workflow.markdownize.markdownize_flow

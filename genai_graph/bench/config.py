@@ -1,21 +1,22 @@
 """Configuration management for benchmarks and Document Graph profiles in genai-graph.
 
-Separates Document Graph construction settings (config/docgraph.yaml) from benchmark
-execution concerns (config/bench.yaml), with automatic LLM resolution from agent profiles
-and clean Pydantic v2 data models.
+Uses :class:`~genai_tk.config_mgmt.config_model.ProfiledConfig` and
+:class:`~genai_tk.workflow.config.WorkflowConfig` for unified ``default`` +
+named-profile YAML sections with ``_model`` class metadata.
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from dotenv import load_dotenv
 from genai_tk.config_mgmt.config_mngr import global_config
+from genai_tk.config_mgmt.config_model import ProfiledConfig
+from genai_tk.workflow.config import WorkflowConfig
 from loguru import logger
-from omegaconf import OmegaConf
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from genai_graph.ui.config.graph import DocGraphVisualizationConfig
 
@@ -43,20 +44,21 @@ def load_env() -> None:
 class DocGraphPathsConfig(BaseModel):
     """File and directory paths for Document Graph construction."""
 
-    sources_dir: str = "data/pdfs"
+    sources_dir: str = Field(
+        default="data/pdfs",
+        validation_alias=AliasChoices("sources_dir", "pdfs_dir"),
+    )
     markdown_dir: str = "data/markdown_multi"
     kg_db: str = "data/kg/bench.db"
     saved_markdown_dir: str = "~/OneDrive/prj/bench/markdown"
 
-    model_config = {"arbitrary_types_allowed": True}
+    model_config = {"arbitrary_types_allowed": True, "populate_by_name": True}
 
 
 class DocGraphLlmsConfig(BaseModel):
     """LLM configurations for Document Graph construction."""
 
     summary: str = "deepseek-v4-flash-0731(none)@openrouter"
-    # VLM model id used at build time to describe uncaptioned images. Query-time
-    # image analysis defaults to the 'default_vlm' config tag instead.
     image: str | None = None
 
     model_config = {"arbitrary_types_allowed": True}
@@ -76,6 +78,7 @@ class DocGraphImagesConfig(BaseModel):
 class DocGraphBuildConfig(BaseModel):
     """Build and extraction settings for Document Graph construction."""
 
+    llm: str | None = None
     structure_strategy: str = "auto"
     generate_summaries: bool = True
     summary_min_tokens: int = 800
@@ -100,8 +103,11 @@ class DocGraphAccessControlConfig(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
 
 
-class DocGraphProfileConfig(BaseModel):
+class DocGraphProfileConfig(ProfiledConfig):
     """Complete profile definition for Document Graph creation."""
+
+    config_section: ClassVar[str] = "docgraph"
+    config_file: ClassVar[str] = "docgraph.yaml"
 
     profile_name: str = "default"
     description: str = ""
@@ -165,16 +171,33 @@ class BenchFilesConfig(BaseModel):
     model_config = {"arbitrary_types_allowed": True}
 
 
-class BenchConfig(BaseModel):
-    """Configuration model for a benchmark execution profile."""
+def _resolve_agent_llm(agent_profile_name: str, project_root: Path) -> str:
+    """Resolve the agent LLM model identifier from config/agents.yaml."""
+    try:
+        from genai_tk.agents.harness.profiles import load_agent_profiles
 
-    profile_name: str = "default"
+        profiles, _defaults, _default_key = load_agent_profiles(str(project_root / "config" / "agents.yaml"))
+        if agent_profile_name in profiles:
+            return getattr(profiles[agent_profile_name], "llm", "default") or "default"
+    except Exception as exc:
+        logger.debug("Could not resolve agent LLM for '{}': {}", agent_profile_name, exc)
+    return "default"
+
+
+class BenchConfig(WorkflowConfig):
+    """Configuration model for a benchmark execution profile (and ``full_bench_flow``)."""
+
+    config_section: ClassVar[str] = "bench"
+    config_file: ClassVar[str] = "bench.yaml"
+    flow: ClassVar[str] = "genai_graph.bench.flows.full_bench_flow"
+
+    profile_name: str = Field(default="default", exclude=True)
     dataset_adapter: str = ""
-    description: str = ""
+    description: str = Field(default="", exclude=True)
     docgraph_profile: str = "default"
     docgraph: DocGraphProfileConfig = Field(default_factory=DocGraphProfileConfig)
     agent_profile: str = "default"
-    agent_llm: str = "default"
+    agent_llm: str = ""
     grader: GraderConfig = Field(default_factory=GraderConfig)
     runner: RunnerConfig = Field(default_factory=RunnerConfig)
     files: BenchFilesConfig = Field(default_factory=BenchFilesConfig)
@@ -183,12 +206,14 @@ class BenchConfig(BaseModel):
     runs: str = "data/bench/{profile}/runs.jsonl"
     scores: str = "data/bench/{profile}/scores.jsonl"
     scores_summary: str = "data/bench/{profile}/scores_summary.json"
-    project_root: Path = Field(default_factory=Path.cwd)
+    project_root: Path = Field(default_factory=Path.cwd, exclude=True)
 
     model_config = {"arbitrary_types_allowed": True}
 
     def model_post_init(self, __context: Any) -> None:
         """Expand '~', interpolate '{profile}', and resolve relative paths to project_root."""
+        if not self.agent_llm:
+            self.agent_llm = _resolve_agent_llm(self.agent_profile, self.project_root)
 
         def _interpolate(p: str) -> str:
             return p.format(profile=self.profile_name)
@@ -232,67 +257,16 @@ class BenchConfig(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# YAML Loading & Profile Resolution
+# Thin Profile Accessors (delegating to ConfigModel / ProfiledConfig)
 # ---------------------------------------------------------------------------
-
-
-def _find_config_file(filename: str, custom_path: Path | None = None, project_root: Path | None = None) -> Path:
-    """Find a configuration file by name in standard locations."""
-    if custom_path and custom_path.exists():
-        return custom_path
-
-    root = project_root or Path.cwd()
-    candidates = [
-        root / "config" / filename,
-        root / filename,
-        Path.cwd() / "config" / filename,
-    ]
-    for c in candidates:
-        if c.exists():
-            return c
-    raise FileNotFoundError(f"No {filename} configuration file found in {root} or {Path.cwd()}")
-
-
-def _load_interpolated_yaml(path: Path) -> dict[str, Any]:
-    """Read and OmegaConf-interpolate a YAML file with paths.data_root context."""
-    loaded = OmegaConf.load(str(path))
-    data_root = str(Path.cwd() / "data")
-    paths_dict = {"data_root": data_root}
-    try:
-        cfg = global_config()
-        if hasattr(cfg, "get"):
-            c_data = cfg.get("paths.data_root", None)
-            if c_data:
-                paths_dict["data_root"] = str(c_data)
-    except Exception:
-        pass
-
-    context = OmegaConf.create({"paths": paths_dict})
-    merged = OmegaConf.merge(context, loaded)
-    container = OmegaConf.to_container(merged, resolve=True)
-    return container if isinstance(container, dict) else {}
-
-
-def load_raw_docgraph_yaml(
-    config_path: Path | None = None,
-    project_root: Path | None = None,
-) -> dict[str, Any]:
-    """Read and interpolate config/docgraph.yaml."""
-    path = _find_config_file("docgraph.yaml", config_path, project_root)
-    return _load_interpolated_yaml(path)
 
 
 def list_docgraph_profiles(
     config_path: Path | None = None,
     project_root: Path | None = None,
-) -> dict[str, dict[str, Any]]:
-    """Return all configured DocGraph profiles."""
-    try:
-        raw = load_raw_docgraph_yaml(config_path, project_root)
-        return raw.get("docgraph_profiles", {}) or {}
-    except Exception as exc:
-        logger.debug("Failed to read docgraph profiles: {}", exc)
-        return {}
+) -> list[str]:
+    """Return all configured DocGraph profile names."""
+    return DocGraphProfileConfig.list_profiles(config_path=config_path, project_root=project_root)
 
 
 def load_docgraph_profile(
@@ -301,94 +275,13 @@ def load_docgraph_profile(
     project_root: Path | None = None,
     **overrides: Any,
 ) -> DocGraphProfileConfig:
-    """Load and instantiate a DocGraphProfileConfig."""
-    root = project_root or Path.cwd()
-    raw = load_raw_docgraph_yaml(config_path, project_root=root)
-
-    active_name = profile_name or raw.get("default_profile", "default")
-    profiles = raw.get("docgraph_profiles", {})
-    if active_name not in profiles:
-        available = list(profiles.keys())
-        raise KeyError(f"DocGraph profile '{active_name}' not found in configuration. Available profiles: {available}")
-
-    p_data = profiles[active_name] or {}
-    paths_raw = p_data.get("paths", {}) or {}
-    llms_raw = p_data.get("llms", {}) or {}
-    images_raw = p_data.get("images", {}) or {}
-    build_raw = p_data.get("build", {}) or {}
-    acl_raw = p_data.get("access_control", {}) or {}
-
-    docgraph_cfg = DocGraphProfileConfig(
-        profile_name=active_name,
-        description=p_data.get("description", ""),
-        markdownize_profile=p_data.get("markdownize_profile", "best"),
-        ingest_routes=p_data.get("ingest_routes"),
-        paths=DocGraphPathsConfig(
-            sources_dir=str(paths_raw.get("sources_dir") or paths_raw.get("pdfs_dir", "data/pdfs")),
-            markdown_dir=str(paths_raw.get("markdown_dir", "data/markdown_multi")),
-            kg_db=str(paths_raw.get("kg_db", "data/kg/bench.db")),
-            saved_markdown_dir=str(paths_raw.get("saved_markdown_dir", "~/OneDrive/prj/bench/markdown")),
-        ),
-        llms=DocGraphLlmsConfig(
-            summary=str(llms_raw.get("summary", "deepseek-v4-flash-0731@openrouter")),
-            image=llms_raw.get("image"),
-        ),
-        images=DocGraphImagesConfig(
-            enabled=bool(images_raw.get("enabled", False)),
-            describe_uncaptioned=bool(images_raw.get("describe_uncaptioned", False)),
-            min_size_bytes=int(images_raw.get("min_size_bytes", 10240)),
-            max_queries_per_turn=int(images_raw.get("max_queries_per_turn", 3)),
-        ),
-        build=DocGraphBuildConfig(
-            structure_strategy=str(build_raw.get("structure_strategy", "auto")),
-            generate_summaries=bool(build_raw.get("generate_summaries", True)),
-            summary_min_tokens=int(build_raw.get("summary_min_tokens", 800)),
-            context_safety_ratio=float(build_raw.get("context_safety_ratio", 0.9)),
-            fts=bool(build_raw.get("fts", True)),
-            chunk_size_tokens=int(build_raw.get("chunk_size_tokens", 1500)),
-            workers=int(build_raw.get("workers", 4)),
-            skip_ocr=bool(build_raw.get("skip_ocr", False)),
-            force=bool(build_raw.get("force", False)),
-        ),
-        access_control=DocGraphAccessControlConfig(
-            provider=str(acl_raw.get("provider", "default")),
-            inheritance_mode=acl_raw.get("inheritance_mode", "intersection"),
-            trimming_feedback=acl_raw.get("trimming_feedback", "aggregate_notice"),
-            options=dict(acl_raw.get("options", {})),
-        ),
-        visualization=DocGraphVisualizationConfig(
-            top_node_type=str(
-                (p_data.get("visualization", {}) or raw.get("docgraph_visualization", {}) or {}).get(
-                    "top_node_type", "Opportunity"
-                )
-            ),
-            default_exclude_node_types=list(
-                (p_data.get("visualization", {}) or raw.get("docgraph_visualization", {}) or {}).get(
-                    "default_exclude_node_types", ["Image", "MarkdownSection"]
-                )
-            ),
-            max_hops=int(
-                (p_data.get("visualization", {}) or raw.get("docgraph_visualization", {}) or {}).get("max_hops", 6)
-            ),
-            default_layout=str(
-                (p_data.get("visualization", {}) or raw.get("docgraph_visualization", {}) or {}).get(
-                    "default_layout", "dag"
-                )
-            ),
-            default_limit=int(
-                (p_data.get("visualization", {}) or raw.get("docgraph_visualization", {}) or {}).get(
-                    "default_limit", 2000
-                )
-            ),
-        ),
-        project_root=root,
+    """Load and instantiate a :class:`DocGraphProfileConfig`."""
+    return DocGraphProfileConfig.from_profile(
+        profile_name,
+        config_path=config_path,
+        project_root=project_root,
+        **overrides,
     )
-
-    for k, v in overrides.items():
-        if v is not None and hasattr(docgraph_cfg, k):
-            setattr(docgraph_cfg, k, v)
-
-    return docgraph_cfg
 
 
 def resolve_visualization_config(
@@ -396,86 +289,33 @@ def resolve_visualization_config(
     config_path: Path | None = None,
     project_root: Path | None = None,
 ) -> DocGraphVisualizationConfig:
-    """Resolve DocGraph visualization configuration from docgraph.yaml or global config.
-
-    Searches:
-    1. docgraph_profiles.<profile>.visualization in docgraph.yaml
-    2. docgraph_visualization in docgraph.yaml
-    3. global_config() sections matching above
-    4. Defaults: top_node_type="Opportunity", default_exclude_node_types=["Image", "MarkdownSection"]
-    """
-    root = project_root or Path.cwd()
-
-    # 1. Try from docgraph.yaml
+    """Resolve DocGraph visualization configuration from profile or global UI config."""
     try:
-        raw = load_raw_docgraph_yaml(config_path, project_root=root)
-        active_name = profile_name or raw.get("default_profile", "default")
-        profiles = raw.get("docgraph_profiles", {})
-        p_data = profiles.get(active_name, {}) if isinstance(profiles, dict) else {}
-        viz_raw = (
-            (p_data.get("visualization", {}) if isinstance(p_data, dict) else {})
-            or raw.get("docgraph_visualization", {})
-            or {}
+        prof = DocGraphProfileConfig.from_profile(
+            profile_name,
+            config_path=config_path,
+            project_root=project_root,
         )
-        if viz_raw:
-            return DocGraphVisualizationConfig(**viz_raw)
-    except Exception as exc:
-        logger.debug("Could not read visualization config from docgraph.yaml: {}", exc)
+        return prof.visualization
+    except Exception:
+        pass
 
-    # 2. Try global_config()
     try:
-        from genai_tk.config_mgmt.config_mngr import global_config
-
-        cfg = global_config()
-        if hasattr(cfg, "get"):
-            v0 = cfg.get("ui.display.graph", None)
-            if v0 and isinstance(v0, dict):
-                return DocGraphVisualizationConfig(**v0)
-            v1 = cfg.get(f"docgraph_profiles.{profile_name or 'default'}.visualization", None)
-            if v1 and isinstance(v1, dict):
-                return DocGraphVisualizationConfig(**v1)
-            v2 = cfg.get("docgraph_visualization", None)
-            if v2 and isinstance(v2, dict):
-                return DocGraphVisualizationConfig(**v2)
-    except Exception as exc:
-        logger.debug("Could not read visualization config from global_config: {}", exc)
+        viz = global_config().section("ui.display.graph", DocGraphVisualizationConfig, default=None)
+        if viz is not None:
+            return viz
+    except Exception:
+        pass
 
     return DocGraphVisualizationConfig()
-
-
-def load_raw_bench_yaml(
-    config_path: Path | None = None,
-    project_root: Path | None = None,
-) -> dict[str, Any]:
-    """Read and interpolate config/bench.yaml."""
-    path = _find_config_file("bench.yaml", config_path, project_root)
-    return _load_interpolated_yaml(path)
 
 
 def list_bench_profiles(
     config_path: Path | None = None,
     project_root: Path | None = None,
-) -> dict[str, dict[str, Any]]:
-    """Return all configured benchmark profiles."""
-    try:
-        raw = load_raw_bench_yaml(config_path, project_root)
-        return raw.get("bench_profiles", {}) or {}
-    except Exception as exc:
-        logger.debug("Failed to read bench profiles: {}", exc)
-        return {}
-
-
-def _resolve_agent_llm(agent_profile_name: str, project_root: Path) -> str:
-    """Resolve the agent LLM model identifier directly from config/agents.yaml."""
-    try:
-        from genai_tk.agents.harness.profiles import load_agent_profiles
-
-        profiles, _defaults, _default_key = load_agent_profiles(str(project_root / "config" / "agents.yaml"))
-        if agent_profile_name in profiles:
-            return getattr(profiles[agent_profile_name], "llm", "default") or "default"
-    except Exception as exc:
-        logger.debug("Could not resolve agent LLM for '{}': {}", agent_profile_name, exc)
-    return "default"
+) -> list[str]:
+    """Return all configured benchmark profile names."""
+    return BenchConfig.list_profiles(config_path=config_path, project_root=project_root)
 
 
 def load_bench_profile(
@@ -485,83 +325,34 @@ def load_bench_profile(
     project_root: Path | None = None,
     **overrides: Any,
 ) -> BenchConfig:
-    """Load and instantiate a BenchConfig for a named benchmark profile.
-
-    Merges the benchmark profile with its referenced DocGraph profile from docgraph.yaml
-    and resolves the agent LLM from agents.yaml.
-    """
+    """Load and instantiate a :class:`BenchConfig` linked to its DocGraph profile."""
     root = project_root or Path.cwd()
-    raw = load_raw_bench_yaml(config_path, project_root=root)
-
-    active_name = profile_name or raw.get("default_profile", "default")
-    profiles = raw.get("bench_profiles", {})
-    if active_name not in profiles:
-        available = list(profiles.keys())
-        raise KeyError(f"Bench profile '{active_name}' not found in configuration. Available profiles: {available}")
-
-    p_data = profiles[active_name] or {}
-    paths = raw.get("paths", {}) or {}
-
-    docgraph_prof_name = p_data.get("docgraph_profile", "default")
-    docgraph_cfg = load_docgraph_profile(
-        profile_name=docgraph_prof_name,
+    bench_cfg = BenchConfig.from_profile(
+        profile_name,
+        config_path=config_path,
+        project_root=root,
+    )
+    bench_cfg.docgraph = DocGraphProfileConfig.from_profile(
+        bench_cfg.docgraph_profile,
         config_path=docgraph_config_path,
         project_root=root,
     )
 
-    agent_prof_name = p_data.get("agent_profile") or p_data.get("agent", {}).get("profile", "default")
-    agent_llm = p_data.get("agent_llm") or _resolve_agent_llm(agent_prof_name, root)
-
-    grader_sec = p_data.get("grader", {}) or {}
-    runner_sec = p_data.get("runner", {}) or {}
-    files_sec = p_data.get("files", {}) or {}
-
-    bench_cfg = BenchConfig(
-        profile_name=active_name,
-        dataset_adapter=str(p_data.get("dataset_adapter") or raw.get("dataset_adapter", "")),
-        description=p_data.get("description", ""),
-        docgraph_profile=docgraph_prof_name,
-        docgraph=docgraph_cfg,
-        agent_profile=agent_prof_name,
-        agent_llm=agent_llm,
-        grader=GraderConfig(
-            enabled=bool(grader_sec.get("enabled", True)),
-            llm=str(grader_sec.get("llm", "DeepSeek-V4-Pro-0813@openrouter")),
-            concurrency=int(grader_sec.get("concurrency", 5)),
-        ),
-        runner=RunnerConfig(
-            concurrency=int(runner_sec.get("concurrency", 10)),
-            folder_id=runner_sec.get("folder_id"),
-            monitoring=runner_sec.get("monitoring"),
-        ),
-        files=BenchFilesConfig(
-            pathspecs=list(files_sec.get("pathspecs", [])),
-            docs=list(files_sec.get("docs", [])),
-            limit=files_sec.get("limit"),
-        ),
-        runs=str(p_data.get("runs") or paths.get("runs", "data/bench/{profile}/runs.jsonl")),
-        scores=str(p_data.get("scores") or paths.get("scores", "data/bench/{profile}/scores.jsonl")),
-        scores_summary=str(
-            p_data.get("scores_summary") or paths.get("scores_summary", "data/bench/{profile}/scores_summary.json")
-        ),
-        project_root=root,
-    )
-
-    # Apply any runtime overrides
     for k, v in overrides.items():
-        if v is not None:
-            if k == "limit":
-                bench_cfg.files.limit = v
-            elif k == "docs":
-                bench_cfg.files.docs = v if isinstance(v, list) else [v]
-            elif k == "pathspecs":
-                bench_cfg.files.pathspecs = v if isinstance(v, list) else [v]
-            elif k == "force_run":
-                bench_cfg.force_run = bool(v)
-            elif k == "question_ids":
-                bench_cfg.question_ids = v if isinstance(v, list) else [v]
-            elif hasattr(bench_cfg, k):
-                setattr(bench_cfg, k, v)
+        if v is None:
+            continue
+        if k == "limit":
+            bench_cfg.files.limit = v
+        elif k == "docs":
+            bench_cfg.files.docs = v if isinstance(v, list) else [v]
+        elif k == "pathspecs":
+            bench_cfg.files.pathspecs = v if isinstance(v, list) else [v]
+        elif k == "force_run":
+            bench_cfg.force_run = bool(v)
+        elif k == "question_ids":
+            bench_cfg.question_ids = v if isinstance(v, list) else [v]
+        elif hasattr(bench_cfg, k):
+            setattr(bench_cfg, k, v)
 
     return bench_cfg
 

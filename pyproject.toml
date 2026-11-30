@@ -32,7 +32,6 @@ dependencies = [
     # "pgvector>=0.4.2",
     "psycopg[binary, pool]>=3.3.2",
     "prefect>=3.6.7",
-    "prefect-yaml",
     "sqlmodel>=0.0.31",
     "xxhash>=3.6.0",
     "baml-lib>=0.42.0",
@@ -105,7 +104,6 @@ dev = [
 # Root-only: consumers choose their own sources and are never affected by these pins.
 toolkit = [
     "genai-tk @ git+https://github.com/tclatos/genai-tk@main",
-    "prefect-yaml @ git+https://github.com/tclatos/prefect-yaml@main",
 ]
 
 

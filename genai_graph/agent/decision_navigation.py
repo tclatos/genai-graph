@@ -23,8 +23,10 @@ LLM-driven fallback (study Option C).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+from genai_tk.config_mgmt.config_model import ProfiledConfig
+from genai_tk.config_mgmt.file_patterns import resolve_config_path
 from loguru import logger
 
 from genai_graph.agent.decision_navigator import DecisionNavigator, DecisionNavigatorConfig
@@ -33,6 +35,25 @@ from genai_graph.kg.query.document_graph_tools import create_document_graph_tool
 
 if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
+
+
+class DocGraphNavigationConfig(ProfiledConfig, DecisionNavigatorConfig):
+    """Profiled configuration for Document Graph navigation mode and decision-model options."""
+
+    config_section: ClassVar[str] = "docgraph_navigation"
+    config_file: ClassVar[str] = "docgraph.yaml"
+
+    profile_name: str = "default"
+    mode: Literal["graph", "decision"] = "graph"
+    domain_context_file: str | None = None
+
+    def to_navigator_kwargs(self) -> dict[str, Any]:
+        """Return kwargs suitable for :func:`create_decision_navigation_tools`."""
+        nav_keys = set(DecisionNavigatorConfig.model_fields.keys())
+        options = {k: getattr(self, k) for k in nav_keys if getattr(self, k) is not None}
+        if self.domain_context_file:
+            options["domain_context_file"] = resolve_config_path(self.domain_context_file)
+        return options
 
 
 def create_decision_navigation_tools(
@@ -47,7 +68,7 @@ def create_decision_navigation_tools(
 
     Args:
         db_path: Path to the Ladybug database. Resolved from
-            ``docgraph_profiles.<profile>.paths.kg_db`` when None (same resolution
+            ``docgraph.<profile>.paths.kg_db`` when None (same resolution
             order as :func:`genai_graph.agent.docgraph_agent.create_docgraph_tools`).
         profile: DocGraph profile name for database resolution (default: 'default').
         embeddings_id: Embeddings model id enabling the hybrid ``search_sections``

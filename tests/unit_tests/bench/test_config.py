@@ -25,9 +25,8 @@ def sample_config_dir(tmp_path: Path) -> Path:
     cfg_dir.mkdir(parents=True, exist_ok=True)
 
     docgraph_yaml = textwrap.dedent("""\
-        default_profile: default
-
-        docgraph_profiles:
+        docgraph:
+          _model: genai_graph.bench.config.DocGraphProfileConfig
           default:
             description: "Test DocGraph Profile"
             markdownize_profile: best
@@ -54,23 +53,23 @@ def sample_config_dir(tmp_path: Path) -> Path:
               workers: 4
               skip_ocr: false
               force: false
+          fast:
+            build:
+              workers: 2
     """)
     (cfg_dir / "docgraph.yaml").write_text(docgraph_yaml, encoding="utf-8")
 
     bench_yaml = textwrap.dedent("""\
-        default_profile: default
-        dataset_adapter: test.adapter.TestAdapter
-
-        paths:
-          runs: data/test/{profile}/runs.jsonl
-          scores: data/test/{profile}/scores.jsonl
-          scores_summary: data/test/{profile}/scores_summary.json
-
-        bench_profiles:
+        bench:
+          _model: genai_graph.bench.config.BenchConfig
           default:
+            dataset_adapter: test.adapter.TestAdapter
             description: "Test Bench Profile"
             docgraph_profile: default
             agent_profile: test_agent
+            runs: data/test/{profile}/runs.jsonl
+            scores: data/test/{profile}/scores.jsonl
+            scores_summary: data/test/{profile}/scores_summary.json
             files:
               pathspecs:
                 - "test_doc_*"

@@ -12,7 +12,6 @@ from genai_graph.kg.manager import (
     KgManager,
     KgOutcome,
     KgProfileConfig,
-    _extract_graphs_from_workflow,
 )
 
 
@@ -41,42 +40,23 @@ def kg_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> KgManager:
     return KgManager(ekg_config=ekg_config, profile="test_profile", tag="t1")
 
 
-class TestExtractGraphsFromWorkflow:
-    def test_pipeline_with_single_graph(self) -> None:
-        workflows = {"wf": {"pipeline": [{"with": {"graph": {"factory": "a.B"}}}]}}
-        assert _extract_graphs_from_workflow("wf", workflows) == [{"factory": "a.B"}]
-
-    def test_pipeline_with_graphs_list(self) -> None:
-        workflows = {"wf": {"pipeline": [{"with": {"graphs": [{"factory": "a.B"}, {"factory": "c.D"}]}}]}}
-        assert _extract_graphs_from_workflow("wf", workflows) == [{"factory": "a.B"}, {"factory": "c.D"}]
-
-    def test_legacy_steps_key(self) -> None:
-        workflows = {"wf": {"steps": [{"with": {"graph": {"factory": "a.B"}}}]}}
-        assert _extract_graphs_from_workflow("wf", workflows) == [{"factory": "a.B"}]
-
-    def test_subworkflow_via_run(self) -> None:
-        workflows = {
-            "parent": {"pipeline": [{"run": "child"}]},
-            "child": {"pipeline": [{"with": {"graph": {"factory": "a.B"}}}]},
-        }
-        assert _extract_graphs_from_workflow("parent", workflows) == [{"factory": "a.B"}]
-
-    def test_subworkflow_via_invoke_v1(self) -> None:
-        workflows = {
-            "parent": {"steps": [{"invoke": {"kind": "workflow", "target": "child"}}]},
-            "child": {"steps": [{"with": {"graph": {"factory": "a.B"}}}]},
-        }
-        assert _extract_graphs_from_workflow("parent", workflows) == [{"factory": "a.B"}]
-
-    def test_cycle_does_not_recurse_forever(self) -> None:
-        workflows = {
-            "a": {"pipeline": [{"run": "b"}]},
-            "b": {"pipeline": [{"run": "a"}, {"with": {"graph": {"factory": "x.Y"}}}]},
-        }
-        assert _extract_graphs_from_workflow("a", workflows) == [{"factory": "x.Y"}]
-
-    def test_unknown_workflow_returns_empty(self) -> None:
-        assert _extract_graphs_from_workflow("nope", {}) == []
+class TestKgProfileConfigFromYaml:
+    def test_loads_kg_configs_with_model_meta(self) -> None:
+        yaml_str = """
+kg_configs:
+  _model: genai_graph.kg.manager.KgProfileConfig
+  base_kg:
+    graphs:
+      - factory: a.B
+  derived_kg:
+    import: [base_kg]
+    graphs:
+      - factory: c.D
+"""
+        configs = KgProfileConfig.from_yaml_dict(yaml_str, top_key="kg_configs", inject_name=False, resolve=False)
+        assert set(configs) == {"base_kg", "derived_kg"}
+        assert configs["base_kg"].graphs[0].factory == "a.B"
+        assert configs["derived_kg"].imports == ["base_kg"]
 
 
 class TestPathLayout:

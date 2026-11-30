@@ -26,60 +26,36 @@ console = Console()
 
 
 def resolve_graph_db_path(db_path: str | None = None) -> str:
-    """Resolve database path from parameter, graph_db.default, docgraph_profiles, or paths.kg_db.
-
-    Args:
-        db_path: Explicit database path. If provided, use it directly.
-
-    Returns:
-        Resolved filesystem path to the graph database.
-
-    Raises:
-        typer.Exit: If no path is provided and no default can be resolved from configuration.
-    """
+    """Resolve database path from parameter, ``graph_db.default``, ``docgraph.default``, or ``paths.kg_db``."""
     if db_path:
         return db_path
 
-    # 1. Try global_config()["graph_db"]["default"]
-    try:
-        from genai_tk.config_mgmt.config_mngr import global_config
-        from genai_tk.config_mgmt.file_patterns import resolve_config_path
+    from genai_tk.config_mgmt.config_mngr import global_config
+    from genai_tk.config_mgmt.file_patterns import resolve_config_path
 
-        cfg = global_config()
-        gdb = cfg.get("graph_db.default") or cfg.get("graph_db", {}).get("default")
+    from genai_graph.agent.docgraph_agent import find_docgraph_db_path
+
+    gdb_fallback: str | None = None
+    try:
+        gdb = global_config().get_str("graph_db.default", default=None)
         if gdb:
-            resolved = resolve_config_path(str(gdb))
-            if resolved and Path(resolved).exists():
-                return resolved
+            gdb_fallback = resolve_config_path(gdb)
+            if Path(gdb_fallback).exists():
+                return gdb_fallback
     except Exception:
         pass
 
-    # 2. Try docgraph_profiles.default lookup via find_docgraph_db_path
-    try:
-        from genai_graph.agent.docgraph_agent import find_docgraph_db_path
+    dg_path = find_docgraph_db_path()
+    if dg_path and Path(dg_path).exists():
+        return dg_path
 
-        resolved = find_docgraph_db_path()
-        if resolved and Path(resolved).exists():
-            return resolved
-    except Exception:
-        pass
-
-    # 3. Fallback to graph_db.default even if file does not exist yet
-    try:
-        from genai_tk.config_mgmt.config_mngr import global_config
-        from genai_tk.config_mgmt.file_patterns import resolve_config_path
-
-        cfg = global_config()
-        gdb = cfg.get("graph_db.default") or cfg.get("graph_db", {}).get("default")
-        if gdb:
-            resolved = resolve_config_path(str(gdb))
-            if resolved:
-                return resolved
-    except Exception:
-        pass
+    if gdb_fallback:
+        return gdb_fallback
+    if dg_path:
+        return dg_path
 
     console.print(
-        "[red]Error: No database path provided and could not resolve from config ('graph_db.default' or 'docgraph_profiles.default.paths.kg_db').[/red]\n"
+        "[red]Error: No database path provided and could not resolve from config ('graph_db.default' or 'docgraph.default.paths.kg_db').[/red]\n"
         "  Use [bold cyan]--db <path>[/bold cyan] or configure [bold cyan]graph_db.default[/bold cyan] in your project YAML."
     )
     raise typer.Exit(1)

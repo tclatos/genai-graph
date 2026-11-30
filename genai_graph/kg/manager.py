@@ -10,9 +10,10 @@ from __future__ import annotations
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from genai_tk.config_mgmt.config_mngr import global_config
+from genai_tk.config_mgmt.config_model import MODEL_META_KEYS, ConfigModel, strip_model_meta
 from genai_tk.utils.singleton import once
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -53,13 +54,28 @@ class KgAgentConfig(BaseModel):
     }
 
 
-class KgProfileConfig(BaseModel):
+class KgProfileConfig(ConfigModel):
     """Configuration for a single KG profile (entry in ``kg_configs``)."""
 
+    config_section: ClassVar[str] = "kg_configs"
+    config_file: ClassVar[str] = "kg.yaml"
+    config_mode: ClassVar[Literal["single", "profiles", "dict"]] = "dict"
+
+    description: str = ""
     graphs: list[KgGraphConfig] = Field(default_factory=list)
     agent: KgAgentConfig | None = None
     imports: list[str] = Field(default_factory=list, alias="import")
     """List of KG config names to import before building this KG."""
+
+    # Optional document-ingestion / document-graph fields for combined KG profiles
+    sources: list[str] | str | None = None
+    md_output_dir: str | None = None
+    cache_dir: str | None = None
+    routes: str | None = None
+    markdownize_profile: str = "fast"
+    build_document_graph: bool = False
+    include: list[str] | None = None
+    exclude: list[str] | None = None
 
     model_config = {
         "extra": "allow",
@@ -67,45 +83,8 @@ class KgProfileConfig(BaseModel):
     }
 
 
-def _extract_graphs_from_workflow(
-    workflow_name: str, workflows: dict[str, Any], _visited: set[str] | None = None
-) -> list[dict[str, Any]]:
-    """Recursively collect graph configs from a workflow's pipeline steps.
-
-    Handles composite workflows that delegate to sub-workflows via ``run:``.
-    Supports both a single ``graph:`` and a list ``graphs:`` per step.
-    """
-    if _visited is None:
-        _visited = set()
-    if workflow_name in _visited:
-        return []
-    _visited.add(workflow_name)
-
-    workflow_def = workflows.get(workflow_name, {})
-    graphs: list[dict[str, Any]] = []
-    # v2 uses "pipeline:"; fall back to "steps:" for legacy configs
-    steps = workflow_def.get("pipeline") or workflow_def.get("steps") or []
-    for step in steps:
-        step_with = step.get("with", {})
-        if "graph" in step_with:
-            graphs.append(step_with["graph"])
-        if "graphs" in step_with:
-            graphs.extend(step_with["graphs"])
-        # v2 sub-workflow reference via "run:"
-        sub = step.get("run")
-        if sub and isinstance(sub, str) and sub in workflows and sub != workflow_name:
-            graphs.extend(_extract_graphs_from_workflow(sub, workflows, _visited))
-        # v1 sub-workflow reference via "invoke:"
-        invoke = step.get("invoke", {})
-        if invoke.get("kind") == "workflow":
-            sub_v1 = invoke.get("target")
-            if sub_v1:
-                graphs.extend(_extract_graphs_from_workflow(sub_v1, workflows, _visited))
-    return graphs
-
-
-class KgConfig(BaseModel):
-    """Top-level KG configuration loaded from ``config/ekg_workflows.yaml``."""
+class KgConfig(ConfigModel):
+    """Top-level KG configuration."""
 
     kg_config: str
     kg_tag: str = "dev"
@@ -150,50 +129,27 @@ class KgManager(BaseModel):
         tag = cfg.get("kg_tag", default=tag_env or "dev")
 
         try:
-            # Use resolve=False to avoid crashing on ${values.*} placeholders.
-            # Path interpolations like ${paths.rainbow_json} remain as strings and are
-            # resolved on demand by resolve_config_path() inside the factory.
+            # Keep path interpolations (e.g. ${paths.rainbow_json}) unresolved at manager
+            # construction time so factories resolve them on demand via resolve_config_path().
             from omegaconf import OmegaConf
 
             _merged = OmegaConf.merge(cfg.root, cfg.selected or {})
-            _wf_node = OmegaConf.select(_merged, "workflows", default=None)
-            workflows: dict[str, Any] = (
-                OmegaConf.to_container(_wf_node, resolve=False, throw_on_missing=False)  # type: ignore[assignment]
-                if _wf_node is not None
+            _kg_node = OmegaConf.select(_merged, "kg_configs", default=None)
+            raw_configs: dict[str, Any] = (
+                OmegaConf.to_container(_kg_node, resolve=False, throw_on_missing=False)  # type: ignore[assignment]
+                if _kg_node is not None
                 else {}
             )
         except Exception:
-            workflows = {}
+            raw_configs = {}
 
         schemas_root = cfg.get("schemas_root", default=None)
 
-        # Build kg_configs by scanning v2 workflow pipeline steps for kg_name + graph.
-        # Each step that supplies a kg_name contributes one graph entry.
         kg_configs: dict[str, KgProfileConfig] = {}
-        _SKIP = frozenset({"step_templates", "definitions", "profiles"})
-        for wf_name, wf_def in workflows.items():
-            if not isinstance(wf_def, dict) or wf_name in _SKIP:
+        for cfg_name, raw_entry in raw_configs.items():
+            if cfg_name in MODEL_META_KEYS or not isinstance(raw_entry, dict):
                 continue
-            steps = wf_def.get("pipeline") or wf_def.get("steps") or []
-            for step in steps:
-                step_with = step.get("with") or {}
-                kg_name = step_with.get("kg_name")
-                if not kg_name:
-                    continue
-                graph_raw = step_with.get("graph")
-                graphs_raw = step_with.get("graphs") or []
-                all_graphs: list[dict[str, Any]] = []
-                if graph_raw:
-                    all_graphs.append(graph_raw)
-                all_graphs.extend(graphs_raw)
-                if not all_graphs:
-                    continue
-                existing = kg_configs.get(kg_name)
-                new_graphs = [KgGraphConfig(**g) for g in all_graphs]
-                if existing is None:
-                    kg_configs[kg_name] = KgProfileConfig(graphs=new_graphs)
-                else:
-                    kg_configs[kg_name] = KgProfileConfig(graphs=existing.graphs + new_graphs)
+            kg_configs[cfg_name] = KgProfileConfig.model_validate(strip_model_meta(raw_entry))
 
         available = sorted(kg_configs.keys())
         # Respect the active KG config set by the UI (global_config().set("kg_config", ...))

@@ -62,6 +62,7 @@ class ResolvedNode(BaseModel):
     name_from: str
     index_fields: list[str] = Field(default_factory=list)
     fields: list[ResolvedField] = Field(default_factory=list)
+    ontology: dict[str, Any] = Field(default_factory=dict)
 
 
 class ResolvedRelationProperty(BaseModel):
@@ -87,10 +88,12 @@ class ResolvedRelation(BaseModel):
 
 
 class ResolvedEnumValue(BaseModel):
-    """A single enum value with optional description."""
+    """A single enum value with optional description and ontology meaning."""
 
     name: str
     description: str = ""
+    meaning: str = ""
+    aliases: list[str] = Field(default_factory=list)
 
 
 class ResolvedEnum(BaseModel):
@@ -163,7 +166,28 @@ class ResolvedSchema(BaseModel):
                 ``_parse_baml_descriptions(your_baml_file_map)`` to enrich with
                 BAML ``@description`` annotations.
         """
-        baml_docs = _parse_baml_descriptions(None) if descriptions is None else descriptions
+        baml_docs = _parse_baml_descriptions(None) if descriptions is None else {
+            "classes": dict(descriptions.get("classes", {})),
+            "fields": {k: dict(v) for k, v in descriptions.get("fields", {}).items()},
+            "enums": dict(descriptions.get("enums", {})),
+        }
+        schema_doc = getattr(schema, "documentation", None)
+        enum_doc_objects: dict[str, Any] = {}
+        if schema_doc is not None:
+            for k, v in (getattr(schema_doc, "classes", None) or {}).items():
+                if v and k not in baml_docs["classes"]:
+                    baml_docs["classes"][k] = v
+            for cls_k, f_map in (getattr(schema_doc, "fields", None) or {}).items():
+                target = baml_docs["fields"].setdefault(cls_k, {})
+                for fk, fv in (f_map or {}).items():
+                    if fv and fk not in target:
+                        target[fk] = fv
+            for ek, ev in (getattr(schema_doc, "enums", None) or {}).items():
+                enum_doc_objects[ek] = ev
+                if ek not in baml_docs["enums"]:
+                    vals = getattr(ev, "values", None)
+                    if isinstance(vals, dict):
+                        baml_docs["enums"][ek] = dict(vals)
 
         # Track embedded classes so they don't appear as top-level nodes.
         embedded_class_names: set[str] = set()
@@ -176,28 +200,53 @@ class ResolvedSchema(BaseModel):
         # ----------------------------------------------------------------
         nodes_out: list[ResolvedNode] = []
         for node in schema.nodes:
-            node_name = node.node_class.__name__
-            if node_name in embedded_class_names:
+            cls_name = node.node_class.__name__
+            node_name = node.label
+            if cls_name in embedded_class_names and node.table_name is None:
                 continue
 
             description = _get_node_description(node, baml_docs)
+            if not description and node_name != cls_name:
+                description = baml_docs["classes"].get(node_name, "")
 
             primary_key = "id" if node.key_from == "AUTO_ID" or callable(node.key_from) else str(node.key_from)
             name_from = node.name_from if isinstance(node.name_from, str) else "<callable>"
 
             fields_out: list[ResolvedField] = []
+            seen_field_names: set[str] = set()
             model_fields = getattr(node.node_class, "model_fields", {})
             indexed_field_names = {fn for fn, _ in node.index_field_specs}
+            json_field_set = set(getattr(node, "json_fields", None) or set())
+            extra_cols = dict(getattr(node, "extra_columns", None) or {})
+
+            # Ensure primary key is documented when synthesized (e.g. via kg_key_template / extra_columns)
+            if primary_key not in model_fields:
+                fields_out.append(
+                    ResolvedField(
+                        name=primary_key,
+                        type_human="str",
+                        type_ladybug="STRING",
+                        type_kuzu="STRING",
+                        description="Primary key identifier",
+                        indexed=False,
+                        embedded=False,
+                    )
+                )
+                seen_field_names.add(primary_key)
 
             for field_name, field_info in model_fields.items():
-                if field_name in node.excluded_fields:
+                if field_name in node.excluded_fields or field_name in seen_field_names:
                     continue
 
                 type_human = _humanize_type_compact(field_info.annotation)
                 if "ForwardRef" in type_human:
                     continue
 
-                type_ladybug = _get_ladybug_type_for_field(field_info.annotation)
+                if field_name in json_field_set:
+                    type_ladybug = "STRING"
+                    type_human = f"json({type_human})"
+                else:
+                    type_ladybug = _get_ladybug_type_for_field(field_info.annotation)
                 field_desc = _get_field_description(node.node_class, field_name, field_info, baml_docs)
 
                 # Check for embedded struct
@@ -207,7 +256,7 @@ class ResolvedSchema(BaseModel):
                         embedded_cls = emb_cls
                         break
 
-                if embedded_cls:
+                if embedded_cls and field_name not in json_field_set:
                     for sub_name, sub_info in getattr(embedded_cls, "model_fields", {}).items():
                         sub_lb_type = _get_ladybug_type_for_field(sub_info.annotation)
                         fields_out.append(
@@ -223,6 +272,7 @@ class ResolvedSchema(BaseModel):
                                 embedded_class=embedded_cls.__name__,
                             )
                         )
+                    seen_field_names.add(field_name)
                 else:
                     fields_out.append(
                         ResolvedField(
@@ -235,6 +285,29 @@ class ResolvedSchema(BaseModel):
                             embedded=False,
                         )
                     )
+                    seen_field_names.add(field_name)
+
+            for extra_name, extra_lb_type in extra_cols.items():
+                if extra_name in seen_field_names:
+                    continue
+                fields_out.append(
+                    ResolvedField(
+                        name=extra_name,
+                        type_human=extra_lb_type.lower(),
+                        type_ladybug=extra_lb_type,
+                        type_kuzu=extra_lb_type,
+                        description=baml_docs["fields"].get(cls_name, {}).get(extra_name, ""),
+                        indexed=extra_name in indexed_field_names,
+                        embedded=False,
+                    )
+                )
+                seen_field_names.add(extra_name)
+
+            ontology_meta = (
+                schema.ontology_grounding.get(node_name)
+                or schema.ontology_grounding.get(cls_name)
+                or {}
+            )
 
             nodes_out.append(
                 ResolvedNode(
@@ -244,6 +317,7 @@ class ResolvedSchema(BaseModel):
                     name_from=name_from,
                     index_fields=[fn for fn, _ in node.index_field_specs],
                     fields=fields_out,
+                    ontology=dict(ontology_meta),
                 )
             )
 
@@ -255,7 +329,32 @@ class ResolvedSchema(BaseModel):
             source = rel.from_node.label
             target = rel.to_node.label
             props_out: list[ResolvedRelationProperty] = []
+            seen_props: set[str] = set()
+            if rel.properties:
+                for prop_name, prop_ann in rel.properties.items():
+                    prop_lb = (
+                        prop_ann
+                        if isinstance(prop_ann, str) and prop_ann.isupper()
+                        else _get_ladybug_type_for_field(prop_ann)
+                    )
+                    prop_human = (
+                        prop_ann.lower()
+                        if isinstance(prop_ann, str)
+                        else _humanize_type_compact(prop_ann)
+                    )
+                    props_out.append(
+                        ResolvedRelationProperty(
+                            name=prop_name,
+                            type_human=prop_human,
+                            type_ladybug=prop_lb,
+                            type_kuzu=prop_lb,
+                            description="",
+                        )
+                    )
+                    seen_props.add(prop_name)
             for prop_name, prop_type_human, prop_desc in _get_relation_properties(rel.to_node.node_class, baml_docs):
+                if prop_name in seen_props:
+                    continue
                 raw_field = f"p_{prop_name}_"
                 fi = getattr(rel.to_node.node_class, "model_fields", {}).get(raw_field)
                 prop_type_ladybug = _get_ladybug_type_for_field(fi.annotation) if fi else "STRING"
@@ -286,7 +385,7 @@ class ResolvedSchema(BaseModel):
         enums_out: list[ResolvedEnum] = []
         if print_enums:
             used_enums = _collect_used_enums(schema)
-            used_enum_names = {e.__name__ for e in used_enums}
+            used_enum_names = {e.__name__ for e in used_enums} | set(enum_doc_objects.keys())
             relevant: dict[str, dict[str, str]] = {
                 name: vals for name, vals in baml_docs["enums"].items() if name in used_enum_names
             }
@@ -295,13 +394,28 @@ class ResolvedSchema(BaseModel):
                 if enum_name not in relevant:
                     relevant[enum_name] = {m.name: (m.value if isinstance(m.value, str) else "") for m in enum_cls}
             for enum_name in sorted(relevant):
-                enum_desc = baml_docs["classes"].get(enum_name, "")
+                enum_doc_obj = enum_doc_objects.get(enum_name)
+                enum_desc = (
+                    (getattr(enum_doc_obj, "description", None) or "")
+                    if enum_doc_obj is not None
+                    else baml_docs["classes"].get(enum_name, "")
+                )
                 if not enum_desc:
                     for enum_cls in used_enums:
                         if enum_cls.__name__ == enum_name:
                             enum_desc = _get_class_description(enum_cls)
                             break
-                values = [ResolvedEnumValue(name=vn, description=vd) for vn, vd in sorted(relevant[enum_name].items())]
+                meanings_map = getattr(enum_doc_obj, "meanings", {}) if enum_doc_obj is not None else {}
+                aliases_map = getattr(enum_doc_obj, "aliases", {}) if enum_doc_obj is not None else {}
+                values = [
+                    ResolvedEnumValue(
+                        name=vn,
+                        description=vd,
+                        meaning=str(meanings_map.get(vn, "")),
+                        aliases=list(aliases_map.get(vn, [])),
+                    )
+                    for vn, vd in sorted(relevant[enum_name].items())
+                ]
                 enums_out.append(ResolvedEnum(name=enum_name, description=enum_desc, values=values))
 
         # ----------------------------------------------------------------
@@ -311,11 +425,12 @@ class ResolvedSchema(BaseModel):
         for node in schema.nodes:
             if not node.compute_embeddings:
                 continue
-            table_name = node.node_class.__name__
+            table_name = node.label
             model_fields = node.node_class.model_fields
+            extra_cols = dict(getattr(node, "extra_columns", None) or {})
             for field_name, _model_override in node.index_field_specs:
                 embedding_col = f"{field_name}_embedding"
-                if embedding_col not in model_fields:
+                if embedding_col not in model_fields and embedding_col not in extra_cols:
                     continue
                 vector_indexes_out.append(
                     VectorIndexInfo(
@@ -382,6 +497,18 @@ class ResolvedSchema(BaseModel):
 
         for node in self.nodes:
             header = node.name
+            if node.ontology:
+                ont_parts: list[str] = []
+                curie = node.ontology.get("primary_curie") or node.ontology.get("class_uri")
+                if curie:
+                    ont_parts.append(str(curie))
+                for cp in node.ontology.get("counterpart_curies") or []:
+                    ont_parts.append(str(cp))
+                sub = node.ontology.get("subschema") or node.ontology.get("railml_subschema")
+                if sub:
+                    ont_parts.append(f"subschema={sub}")
+                if ont_parts:
+                    header += f" [{', '.join(ont_parts)}]"
             if node.description:
                 header += f" // {node.description}"
             lines.append(header)
@@ -425,6 +552,10 @@ class ResolvedSchema(BaseModel):
                 lines.append(header)
                 for val in enum.values:
                     vline = f"  {val.name}"
+                    if val.meaning:
+                        vline += f" [{val.meaning}]"
+                    if val.aliases:
+                        vline += f" (aliases: {', '.join(val.aliases)})"
                     if val.description:
                         vline += f" // {val.description}"
                     lines.append(vline)
@@ -462,6 +593,7 @@ class ResolvedSchema(BaseModel):
                 "primary_key": n.primary_key,
                 "name_from": n.name_from,
                 "index_fields": n.index_fields,
+                **({"ontology": n.ontology} if n.ontology else {}),
                 "fields": [
                     {
                         "name": f.name,
@@ -502,12 +634,30 @@ class ResolvedSchema(BaseModel):
             for r in self.relations
         ]
 
-        return {
+        out: dict[str, Any] = {
             "meta": self.meta.model_dump(),
             "nodes": nodes_out,
             "links": links_out,
             "vector_indexes": [vi.model_dump() for vi in self.vector_indexes],
         }
+        if self.enums:
+            out["enums"] = [
+                {
+                    "name": e.name,
+                    "description": e.description,
+                    "values": [
+                        {
+                            "name": v.name,
+                            "description": v.description,
+                            **({"meaning": v.meaning} if v.meaning else {}),
+                            **({"aliases": v.aliases} if v.aliases else {}),
+                        }
+                        for v in e.values
+                    ],
+                }
+                for e in self.enums
+            ]
+        return out
 
     # ------------------------------------------------------------------
     # Render: HTML
@@ -565,6 +715,7 @@ class ResolvedSchema(BaseModel):
                 name_from=n.get("name_from", "name"),
                 index_fields=n.get("index_fields", []),
                 fields=_load_fields(n.get("fields", [])),
+                ontology=dict(n.get("ontology") or {}),
             )
             for n in data.get("nodes", [])
         ]
@@ -582,6 +733,23 @@ class ResolvedSchema(BaseModel):
             for r in data.get("links", [])
         ]
 
+        enums = [
+            ResolvedEnum(
+                name=e["name"],
+                description=e.get("description", ""),
+                values=[
+                    ResolvedEnumValue(
+                        name=v["name"],
+                        description=v.get("description", ""),
+                        meaning=v.get("meaning", ""),
+                        aliases=list(v.get("aliases") or []),
+                    )
+                    for v in e.get("values", [])
+                ],
+            )
+            for e in data.get("enums", [])
+        ]
+
         vector_indexes = [VectorIndexInfo(**vi) for vi in data.get("vector_indexes", [])]
 
-        return cls(meta=meta, nodes=nodes, relations=relations, enums=[], vector_indexes=vector_indexes)
+        return cls(meta=meta, nodes=nodes, relations=relations, enums=enums, vector_indexes=vector_indexes)

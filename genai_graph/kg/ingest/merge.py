@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from genai_graph.kg.backend import KgBackend
 from genai_graph.kg.ingest.arrow_utils import (
     arrow_type_contains_struct,
+    ladybug_type_to_arrow,
     pydantic_annotation_to_arrow,
 )
 from genai_graph.kg.manager import KgManager
@@ -43,6 +44,8 @@ def _build_node_arrow_schema(
     excluded_fields: set[str] | None = None,
     embedded_struct_classes: list[type] | None = None,
     embedding_field_dimensions: dict[str, int] | None = None,
+    json_fields: set[str] | None = None,
+    extra_columns: dict[str, str] | None = None,
 ) -> pa.Schema:
     """Build a ``pa.Schema`` for a Pydantic node class that mirrors the Ladybug table.
 
@@ -54,20 +57,13 @@ def _build_node_arrow_schema(
     2. **Excluded fields** — skipped (``p_*_`` edge-property sentinels and
        relationship-target sub-model fields from
        ``GraphSchema._compute_excluded_fields``).
-    3. **Embedded structs** — sub-models in ``embedded_struct_classes`` become
+    3. **JSON fields** — ``json_fields`` become ``pa.string()`` columns.
+    4. **Embedded structs** — sub-models in ``embedded_struct_classes`` become
        ``pa.struct(...)`` columns in model-definition order.
-    4. **Embedding vectors** — ``*_embedding`` fields become ``pa.list_(pa.float64())``.
-    5. **Un-listed struct-typed fields** — skipped (safety net for rel targets).
-    6. **Everything else** — type from :func:`~arrow_utils.pydantic_annotation_to_arrow`.
-    7. **Timestamp sentinels** — ``_created_at`` / ``_updated_at`` appended if absent.
-
-    Args:
-        node_class: Pydantic class whose ``model_fields`` define the columns.
-        primary_key_field: Primary key column name.
-        excluded_fields: Column names to skip (p_*_ sentinels + rel targets).
-        embedded_struct_classes: Sub-model classes stored inline as STRUCT columns.
-        embedding_field_dimensions: Field name → vector dimension (flags a field as
-            an embedding; stored type is always ``list<float64>``).
+    5. **Embedding vectors** — ``*_embedding`` fields become ``pa.list_(pa.float64())``.
+    6. **Un-listed struct-typed fields** — skipped (safety net for rel targets).
+    7. **Extra columns** — ``extra_columns`` appended with ``ladybug_type_to_arrow()``.
+    8. **Timestamp sentinels** — ``_created_at`` / ``_updated_at`` appended if absent.
 
     Returns:
         ``pa.Schema`` ready for LOAD FROM MERGE operations.
@@ -75,6 +71,8 @@ def _build_node_arrow_schema(
     from genai_graph.kg.schema.core import find_embedded_field_for_class
 
     excluded = excluded_fields or set()
+    json_set = json_fields or set()
+    extra_cols = extra_columns or {}
     struct_map: dict[str, type] = {
         field_name: emb_cls
         for emb_cls in (embedded_struct_classes or [])
@@ -90,10 +88,12 @@ def _build_node_arrow_schema(
             seen.add(name)
 
     for field_name, field_info in getattr(node_class, "model_fields", {}).items():
-        if field_name in seen or field_name in excluded:
+        if field_name in seen or field_name in excluded or field_name in ("created_at", "updated_at"):
             continue
         seen.add(field_name)
-        if field_name in struct_map:
+        if field_name in json_set:
+            fields.append(pa.field(field_name, pa.string()))
+        elif field_name in struct_map:
             emb_cls = struct_map[field_name]
             fields.append(
                 pa.field(
@@ -112,6 +112,15 @@ def _build_node_arrow_schema(
             arrow_type = pydantic_annotation_to_arrow(field_info.annotation)
             if not arrow_type_contains_struct(arrow_type):
                 fields.append(pa.field(field_name, arrow_type))
+
+    for extra_name, extra_lb_type in extra_cols.items():
+        if extra_name in seen or extra_name in excluded:
+            continue
+        seen.add(extra_name)
+        if extra_lb_type.strip().upper().startswith("FLOAT[") or extra_name.endswith("_embedding"):
+            fields.append(pa.field(extra_name, pa.list_(pa.float64())))
+        else:
+            fields.append(pa.field(extra_name, ladybug_type_to_arrow(extra_lb_type)))
 
     for ts in ("_created_at", "_updated_at"):
         if ts not in seen:
@@ -382,7 +391,7 @@ class NodeTypeConfig(BaseModel):
     @classmethod
     def from_graph_node(cls, node: GraphNode) -> NodeTypeConfig:
         """Create config from a GraphNode definition."""
-        node_type = node.node_class.__name__
+        node_type = node.label
         key_from = node.key_from
         primary_key_field = "id" if (key_from == "AUTO_ID" or callable(key_from)) else key_from
 
@@ -392,6 +401,8 @@ class NodeTypeConfig(BaseModel):
             excluded_fields=set(node.excluded_fields),
             embedded_struct_classes=list(getattr(node, "embedded_struct_classes", None) or []),
             embedding_field_dimensions=dict(getattr(node, "_embedding_field_dimensions", None) or {}),
+            json_fields=set(getattr(node, "json_fields", None) or set()),
+            extra_columns=dict(getattr(node, "extra_columns", None) or {}),
         )
 
         return cls(
@@ -562,16 +573,27 @@ def _prepare_node_arrow_table(
         if value is None or isinstance(value, TypedNull):
             return _arrow_null_for(arrow_type) if arrow_type is not None else None
 
+        if hasattr(value, "model_dump"):
+            dumped = value.model_dump()
+            if arrow_type is not None and pa.types.is_string(arrow_type):
+                return json.dumps(dumped, ensure_ascii=False, default=str)
+            value = dumped
+
         if isinstance(value, dict):
             if arrow_type is not None and pa.types.is_struct(arrow_type):
                 # Reorder dict keys to match schema-defined struct field order
                 return {f.name: clean_value(value.get(f.name), f.type) for f in arrow_type}
             if arrow_type is not None and pa.types.is_map(arrow_type):
                 return {str(k): str(v) for k, v in value.items()}
+            if arrow_type is not None and pa.types.is_string(arrow_type):
+                return json.dumps(value, ensure_ascii=False, default=str)
             # Unknown dict (schema stores it as STRING) — serialise to JSON
-            return json.dumps(value, default=str) if value else None
+            return json.dumps(value, ensure_ascii=False, default=str) if value else None
 
         if isinstance(value, list):
+            if arrow_type is not None and pa.types.is_string(arrow_type):
+                serializable = [it.model_dump() if hasattr(it, "model_dump") else it for it in value]
+                return json.dumps(serializable, ensure_ascii=False, default=str)
             inner_type = arrow_type.value_type if (arrow_type is not None and pa.types.is_list(arrow_type)) else None
             return [clean_value(item, inner_type) for item in value]
 

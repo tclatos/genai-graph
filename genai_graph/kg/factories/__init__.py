@@ -32,20 +32,46 @@ from genai_graph.kg.factories.similarity import (
 )
 from genai_graph.kg.factories.table_factory import TableBackedFactory
 
+try:
+    from genai_graph.kg.factories.linkml_factory import (
+        CompiledLinkMLPlan,
+        IngestContext,
+        LinkMLGraphFactory,
+        LinkMLIngestResult,
+        LinkMLSchemaCompiler,
+        RecordEnvelope,
+        extract_graph_data_v2,
+    )
+except Exception:  # pragma: no cover - optional when linkml extra is absent
+    CompiledLinkMLPlan = None  # type: ignore[assignment,misc]
+    IngestContext = None  # type: ignore[assignment,misc]
+    LinkMLGraphFactory = None  # type: ignore[assignment,misc]
+    LinkMLIngestResult = None  # type: ignore[assignment,misc]
+    LinkMLSchemaCompiler = None  # type: ignore[assignment,misc]
+    RecordEnvelope = None  # type: ignore[assignment,misc]
+    extract_graph_data_v2 = None  # type: ignore[assignment]
+
 __all__ = [
+    "CompiledLinkMLPlan",
     "DocumentDirectoryFactory",
     "DocumentGraphBundle",
     "DocumentGraphFactory",
     "DocumentMixin",
+    "IngestContext",
     "JsonFileBackedFactory",
     "KgFactory",
+    "LinkMLGraphFactory",
+    "LinkMLIngestResult",
+    "LinkMLSchemaCompiler",
     "MarkdownBamlFactory",
     "Neo4jFactory",
     "Neo4jImportFactory",
     "Neo4jNodeMapping",
     "Neo4jRelationMapping",
+    "RecordEnvelope",
     "SimilarityFactory",
     "SimilarityResult",
     "SimilaritySpec",
     "TableBackedFactory",
+    "extract_graph_data_v2",
 ]

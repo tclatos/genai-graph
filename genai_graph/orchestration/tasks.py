@@ -36,9 +36,8 @@ from genai_graph.kg.backend import (
     get_backend_storage_path_from_config,
 )
 from genai_graph.kg.factories import (
-    JsonFileBackedFactory,
     KgFactory,
-    Neo4jFactory,
+    LinkMLGraphFactory,
     Neo4jImportFactory,
     TableBackedFactory,
 )
@@ -213,44 +212,34 @@ def ingest_bundle_task(bundle: GraphBundle, backend: KgBackend) -> BundleResult:
 
     keys = graph_cfg.get("initial_load", [])
 
-    # --- JsonFileBackedFactory -------------------------------------------------
-    if not keys and isinstance(graph_impl, JsonFileBackedFactory):
+    # --- LinkMLGraphFactory — native 4-stage multi-view pipeline ---------------
+    if LinkMLGraphFactory is not None and isinstance(graph_impl, LinkMLGraphFactory):
         try:
-            file_paths = graph_impl.get_all_file_paths()
-            keys = [str(fp) for fp in file_paths]
-            logger_pf.debug("Retrieved %d file paths from JSON-backed factory", len(keys))
-        except Exception as exc:  # pragma: no cover - defensive
-            msg = f"Failed to get file paths from JSON factory {factory_path}: {exc}"
-            logger.warning(msg)
-            manager.add_warning(msg)
-            collector.add(msg)
-            keys = []
-
-    # --- TableBackedFactory ----------------------------------------------------
-    if not keys and isinstance(graph_impl, TableBackedFactory):
-        try:
-            keys = graph_impl.get_all_keys()
-            logger_pf.debug("Retrieved %d keys from table-backed factory", len(keys))
+            eff_keys = list(keys) if keys else None
+            if eff_keys is None:
+                eff_keys = graph_impl.get_all_keys()
             filter_cfg = graph_cfg.get("filter_by_existing")
-            if filter_cfg:
+            if filter_cfg and eff_keys:
                 gf = GraphFilter.model_validate(filter_cfg)
                 allowed = _query_existing_pks(backend, gf)
-                before = len(keys)
-                keys = [k for k in keys if k in allowed]
-                logger_pf.info(
-                    "filter_by_existing (%s.%s): %d/%d keys kept for %s",
-                    gf.node_label,
-                    gf.property,
-                    len(keys),
-                    before,
-                    factory_path,
-                )
+                eff_keys = [k for k in eff_keys if k in allowed]
+            lml_res = graph_impl.ingest_into_backend(backend, keys=eff_keys, manager=manager)
+            result.stats.total_processed = lml_res.records_processed
+            result.stats.nodes_created = lml_res.total_nodes
+            result.stats.relationships_created = lml_res.new_relationships_created
+            for w in lml_res.warnings:
+                collector.add(w)
         except Exception as exc:  # pragma: no cover - defensive
-            msg = f"Failed to get keys from table for {factory_path}: {exc}"
-            logger.warning(msg)
+            import traceback
+
+            msg = f"LinkML ingestion error for {factory_path}: {exc}"
+            logger.error(msg)
+            logger.error(traceback.format_exc())
             manager.add_warning(msg)
             collector.add(msg)
-            keys = []
+            result.stats.total_failed += 1
+        result.warnings = collector
+        return result
 
     # --- Neo4jImportFactory — direct import path --------------------------------
     if isinstance(graph_impl, Neo4jImportFactory):
@@ -278,13 +267,27 @@ def ingest_bundle_task(bundle: GraphBundle, backend: KgBackend) -> BundleResult:
         result.warnings = collector
         return result
 
-    # --- Neo4jFactory (legacy JSONL) -------------------------------------------
-    if not keys and isinstance(graph_impl, Neo4jFactory):
+    # --- Generic key discovery via KgFactory.get_all_keys() --------------------
+    if not keys:
         try:
             keys = graph_impl.get_all_keys()
-            logger_pf.debug("Retrieved %d keys from Neo4j JSONL factory", len(keys))
+            logger_pf.debug("Retrieved %d keys from factory %s", len(keys), factory_path)
+            filter_cfg = graph_cfg.get("filter_by_existing")
+            if filter_cfg and isinstance(graph_impl, TableBackedFactory):
+                gf = GraphFilter.model_validate(filter_cfg)
+                allowed = _query_existing_pks(backend, gf)
+                before = len(keys)
+                keys = [k for k in keys if k in allowed]
+                logger_pf.info(
+                    "filter_by_existing (%s.%s): %d/%d keys kept for %s",
+                    gf.node_label,
+                    gf.property,
+                    len(keys),
+                    before,
+                    factory_path,
+                )
         except Exception as exc:  # pragma: no cover - defensive
-            msg = f"Failed to get keys from Neo4j factory {factory_path}: {exc}"
+            msg = f"Failed to get keys from factory {factory_path}: {exc}"
             logger.warning(msg)
             manager.add_warning(msg)
             collector.add(msg)

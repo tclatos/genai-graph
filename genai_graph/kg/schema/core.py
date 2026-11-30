@@ -29,7 +29,7 @@ from typing import (
 
 from genai_tk.utils.hashing import buffer_digest
 from loguru import logger
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 if TYPE_CHECKING:
     from genai_graph.kg.manager import KgManager
@@ -162,6 +162,18 @@ class GraphNode(BaseModel):
     Leave as ``None`` (default) to use the class name.
     """
 
+    external: bool = False
+    """True when this node's table is owned by an external / co-habiting factory (e.g. DocumentGraph)."""
+
+    json_fields: set[str] = Field(default_factory=set)
+    """Field names serialized as JSON STRING columns in Ladybug and PyArrow."""
+
+    extra_columns: dict[str, str] = Field(default_factory=dict)
+    """Additional scalar/list columns added to the node table (name -> Ladybug DDL type)."""
+
+    explicit_excluded_fields: set[str] = Field(default_factory=set)
+    """Fields explicitly excluded from node columns (e.g. kg_ignore or edge-projected slots)."""
+
     # TODO: consider removing once orphan detection can infer reachability automatically.
     # Set to True for nodes from explicit mappings (Neo4j, etc.) to skip orphan warnings.
     explicitly_defined: bool = False
@@ -174,9 +186,12 @@ class GraphNode(BaseModel):
     _embedding_field_dimensions: dict[str, int] = PrivateAttr(default_factory=dict)
 
     def model_post_init(self, __context: Any) -> None:
-        """Hook for future post-init logic (currently unused)."""
-        # Kept for forwards-compatibility; no-op for now.
-        return None
+        """Normalise collection fields after initialization."""
+        self.json_fields = set(self.json_fields or set())
+        self.explicit_excluded_fields = set(self.explicit_excluded_fields or set())
+        self.extra_columns = dict(self.extra_columns or {})
+        if self.external:
+            self.explicitly_defined = True
 
     @property
     def compute_embeddings(self) -> bool:
@@ -381,6 +396,10 @@ class GraphSchema(BaseModel):
     relations: list[GraphRelation]
     # Track all root model classes from merged schemas (for combined schemas)
     merged_root_classes: list[type[BaseModel]] = []
+    # Optional neutral SchemaDocumentation (from genai-tk LinkMLContract)
+    documentation: Any = None
+    # Optional ontology grounding metadata keyed by node label or class name
+    ontology_grounding: dict[str, dict[str, Any]] = {}
 
     model_config = {
         "populate_by_name": True,
@@ -737,7 +756,7 @@ class GraphSchema(BaseModel):
             materialised twice.
         """
         for node_config in self.nodes:
-            excluded_fields = set()
+            excluded_fields = set(node_config.explicit_excluded_fields or set())
 
             # Exclude fields with p_*_ pattern (these become edge properties)
             if hasattr(node_config.node_class, "model_fields"):
@@ -960,15 +979,19 @@ class GraphSchema(BaseModel):
         if self.root_model_class is not None:
             parts.append(f"root:{self.root_model_class.__name__}")
 
-        # Nodes — sorted by class name for determinism
-        for node in sorted(self.nodes, key=lambda n: n.node_class.__name__):
+        # Nodes — sorted by label for determinism
+        for node in sorted(self.nodes, key=lambda n: n.label):
             name_from = node.name_from if isinstance(node.name_from, str) else "<callable>"
             key_from = node.key_from if isinstance(node.key_from, str) else "<callable>"
             extras = ",".join(sorted(c.__name__ for c in node.extra_classes))
-            idx = ",".join(sorted(node.index_fields))
+            idx = ",".join(
+                sorted(fn if isinstance(fn, str) else f"{fn[0]}:{fn[1]}" for fn in node.index_fields)
+            )
+            jf = ",".join(sorted(node.json_fields))
+            ec = ",".join(f"{k}:{v}" for k, v in sorted(node.extra_columns.items()))
             parts.append(
-                f"node:{node.node_class.__name__}|name={name_from}|key={key_from}"
-                f"|extras={extras}|idx={idx}|desc={node.description}"
+                f"node:{node.label}|cls={node.node_class.__name__}|name={name_from}|key={key_from}"
+                f"|extras={extras}|idx={idx}|json={jf}|ec={ec}|ext={node.external}|desc={node.description}"
             )
 
         # Relations — sorted by (from, name, to)
@@ -1092,7 +1115,7 @@ class GraphSchema(BaseModel):
         for node in self.nodes:
             paths_str = ", ".join(node.field_paths) if node.field_paths else "ROOT"
             excluded_str = ", ".join(sorted(node.excluded_fields)) if node.excluded_fields else "None"
-            logger.debug(f"  {node.node_class.__name__}: key={node.key}, paths={paths_str}, excluded={excluded_str}")
+            logger.debug(f"  {node.label}: key={node.key_from}, paths={paths_str}, excluded={excluded_str}")
 
         # Relations
         logger.debug("Relationship Configurations.")

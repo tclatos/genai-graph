@@ -204,11 +204,49 @@ class GraphRegistry(BaseModel):
                 seen_relations.add(key)
                 merged_relations.append(rel)
 
+        # Merge neutral documentation and ontology grounding across schemas
+        merged_docs: Any = None
+        merged_classes_doc: dict[str, str] = {}
+        merged_fields_doc: dict[str, dict[str, str]] = {}
+        merged_enums_doc: dict[str, Any] = {}
+        has_docs = False
+        doc_cls: Any = None
+        merged_grounding: dict[str, dict[str, Any]] = {}
+
+        for schema in schemas:
+            if schema.ontology_grounding:
+                for k, v in schema.ontology_grounding.items():
+                    merged_grounding.setdefault(k, dict(v))
+            doc = getattr(schema, "documentation", None)
+            if doc is not None:
+                has_docs = True
+                if doc_cls is None:
+                    doc_cls = type(doc)
+                for k, v in (getattr(doc, "classes", None) or {}).items():
+                    if v and k not in merged_classes_doc:
+                        merged_classes_doc[k] = v
+                for cls_k, f_map in (getattr(doc, "fields", None) or {}).items():
+                    target = merged_fields_doc.setdefault(cls_k, {})
+                    for fk, fv in (f_map or {}).items():
+                        if fv and fk not in target:
+                            target[fk] = fv
+                for ek, ev in (getattr(doc, "enums", None) or {}).items():
+                    merged_enums_doc.setdefault(ek, ev)
+
+        if has_docs and doc_cls is not None:
+            merged_docs = doc_cls(
+                classes=merged_classes_doc,
+                fields=merged_fields_doc,
+                enums=merged_enums_doc,
+            )
+
         return GraphSchema(
             root_model_class=root_model_class,
             nodes=merged_nodes,
             relations=merged_relations,
             merged_root_classes=merged_root_classes,
+            documentation=merged_docs,
+            ontology_grounding=merged_grounding,
         )
 
     def get_graph(self, name: str) -> KgFactory:

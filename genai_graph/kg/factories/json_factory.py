@@ -18,12 +18,10 @@ from genai_graph.kg.schema.core import GraphSchema
 
 
 class JsonFileBackedFactory(DocumentMixin, KgFactory):
-    """KG factory that reads structured data from JSON files.
+    """Deprecated legacy KG factory that reads `<data_root>/**/<ModelName>/*.json` files.
 
-    This factory works with the output of 'baml extract' command, which stores
-    extracted structured data as JSON files in a directory structure with model subdirectory.
-
-    Note: build_schema() must return a schema with root_model_class set.
+    Prefer :class:`~genai_graph.kg.factories.linkml_factory.LinkMLGraphFactory` for new
+    multi-view, context-aware, and LinkML-backed Knowledge Graphs.
     """
 
     data_root: str
@@ -119,6 +117,10 @@ class JsonFileBackedFactory(DocumentMixin, KgFactory):
         if self._files_cache is None:
             return []
         return self._files_cache
+
+    def get_all_keys(self) -> list[str]:
+        """Return all discovered JSON file paths as string keys."""
+        return [str(p) for p in self.get_all_file_paths()]
 
     def get_struct_data_by_file_path(self, file_path: Path) -> BaseModel | None:
         """Load structured data from a JSON file."""

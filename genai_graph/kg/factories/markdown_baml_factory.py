@@ -34,10 +34,10 @@ from genai_graph.kg.schema.core import GraphSchema
 
 
 class MarkdownBamlFactory(DocumentMixin, KgFactory):
-    """KG factory that extracts entities from Markdown files via a BAML function.
+    """Deprecated legacy KG factory that extracts entities from Markdown files via BAML.
 
-    Note: ``build_schema()`` must return a schema with ``root_model_class`` set,
-    and subclasses must implement ``extract_from_markdown()``.
+    Prefer `LinkMLProcessor` + :class:`~genai_graph.kg.factories.linkml_factory.LinkMLGraphFactory`
+    for new LinkML-backed extraction and ingestion pipelines.
     """
 
     md_root: str
@@ -97,6 +97,10 @@ class MarkdownBamlFactory(DocumentMixin, KgFactory):
     def get_keys(self) -> list[str]:
         """Return the discovered Markdown file paths as factory keys."""
         return [str(p) for p in self.get_all_file_paths()]
+
+    def get_all_keys(self) -> list[str]:
+        """Return all discovered Markdown file paths as factory keys."""
+        return self.get_keys()
 
     def get_json_cache_path(self, md_path: Path) -> Path | None:
         """Return the cached JSON path for a Markdown file, or None if caching is disabled."""

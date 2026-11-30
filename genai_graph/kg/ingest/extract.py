@@ -79,14 +79,14 @@ console = Console()
 
 
 def _get_ladybug_type(annotation: Any) -> str:
-    """Map Python type annotation to Ladybug type string.
+    """Map Python type annotation (or DDL type string) to Ladybug type string.
 
     This is a low-level helper used by the Ladybug-backed implementation to pick an
     appropriate scalar type. Structured (MAP/STRUCT) fields for embedded models
     are handled separately in ``create_schema``.
 
     Args:
-        annotation: Python type annotation
+        annotation: Python type annotation or Ladybug DDL string
 
     Returns:
         Ladybug type string
@@ -96,6 +96,12 @@ def _get_ladybug_type(annotation: Any) -> str:
     from typing import get_origin
 
     if annotation is None:
+        return "STRING"
+
+    if isinstance(annotation, str):
+        upper = annotation.strip().upper()
+        if upper in {"STRING", "INT64", "INT32", "INT16", "DOUBLE", "FLOAT", "BOOL", "STRING[]", "FLOAT[]", "INT64[]"} or upper.startswith(("FLOAT[", "STRUCT(", "MAP(")):
+            return annotation.strip()
         return "STRING"
 
     origin = get_origin(annotation)
@@ -119,6 +125,8 @@ def _get_ladybug_type(annotation: Any) -> str:
         return "STRING[]"
     elif origin is dict:
         return "MAP(STRING, STRING)"
+    elif actual_type is bool:
+        return "BOOL"
     elif actual_type is int:
         return "INT64"
     elif actual_type is float:
@@ -321,15 +329,140 @@ def _add_missing_columns(backend: KgBackend, table_name: str, fields: list[str])
             logger.warning(f"Could not add missing column '{field_name}' to {table_name}: {alter_exc}")
 
 
+def _default_ddl_literal(ladybug_type: str) -> str:
+    """Return a safe Ladybug DEFAULT literal for ALTER TABLE ADD."""
+    t = ladybug_type.strip().upper()
+    if t in {"INT64", "INT32", "INT16"}:
+        return "0"
+    if t in {"DOUBLE", "FLOAT"}:
+        return "0.0"
+    if t == "BOOL":
+        return "false"
+    if t.endswith("[]"):
+        return "[]"
+    return "''"
+
+
+def _add_missing_rel_columns(backend: KgBackend, rel_name: str, prop_decls: list[str]) -> None:
+    """Idempotently add missing property columns to an existing relationship table."""
+    if not prop_decls:
+        return
+    try:
+        existing_cols = {str(row[1]) for row in backend.execute(f"CALL table_info('{rel_name}') RETURN *")}
+    except Exception as exc:
+        logger.debug(f"Could not introspect rel columns for {rel_name}: {exc}")
+        return
+
+    for decl in prop_decls:
+        prop_name, prop_type = decl.split(" ", 1)
+        if prop_name in existing_cols:
+            continue
+        default_lit = _default_ddl_literal(prop_type)
+        try:
+            backend.execute(f"ALTER TABLE {rel_name} ADD {prop_name} {prop_type} DEFAULT {default_lit}")
+            logger.info(f"Schema evolution: added missing property '{prop_name}' to rel table {rel_name}")
+        except Exception as alter_exc:
+            logger.debug(f"Could not add property '{prop_name}' to rel table {rel_name}: {alter_exc}")
+
+
+def _ensure_multi_endpoint_rel_table(
+    backend: KgBackend,
+    rel_name: str,
+    pairs: list[tuple[str, str]],
+    prop_decls: list[str],
+    nodes_by_label: dict[str, GraphNode],
+    create_rel_sql: str,
+) -> None:
+    """Upgrade a pre-existing single-pair rel table in an incremental DB if needed."""
+    if len(pairs) <= 1:
+        return
+
+    missing_pair = False
+    raw_conn = backend.conn if hasattr(backend, "conn") else backend
+    for ft, tt in pairs:
+        try:
+            raw_conn.execute(f"MATCH (a:{ft}), (b:{tt}) WHERE false CREATE (a)-[:{rel_name}]->(b)")
+        except Exception as exc:
+            if "Binder exception" in str(exc):
+                missing_pair = True
+                break
+
+    if not missing_pair:
+        return
+
+    logger.info(f"Upgrading existing relationship table {rel_name} to multi-endpoint pairs: {pairs}")
+    saved_edges: list[tuple[str, str, str, str, dict[str, Any]]] = []
+    prop_names = [d.split(" ", 1)[0] for d in prop_decls]
+    existing_cols: set[str] = set()
+    with contextlib.suppress(Exception):
+        existing_cols = {str(row[1]) for row in backend.execute(f"CALL table_info('{rel_name}') RETURN *")}
+
+    for ft, tt in pairs:
+        f_node = nodes_by_label.get(ft)
+        t_node = nodes_by_label.get(tt)
+        f_pk = (
+            "id"
+            if f_node is None or f_node.key_from == "AUTO_ID" or callable(f_node.key_from)
+            else str(f_node.key_from)
+        )
+        t_pk = (
+            "id"
+            if t_node is None or t_node.key_from == "AUTO_ID" or callable(t_node.key_from)
+            else str(t_node.key_from)
+        )
+        ret_parts = [f"a.{f_pk} AS _src_id", f"b.{t_pk} AS _dst_id"]
+        active_props = [p for p in prop_names if p in existing_cols]
+        for p in active_props:
+            ret_parts.append(f"r.{p} AS {p}")
+        try:
+            df = backend.execute_get_as_df(
+                f"MATCH (a:{ft})-[r:{rel_name}]->(b:{tt}) RETURN {', '.join(ret_parts)}",
+                union=False,
+            )
+            if df is not None and not df.empty:
+                for _, r in df.iterrows():
+                    p_dict = {p: r[p] for p in active_props if r.get(p) is not None}
+                    saved_edges.append((ft, str(r["_src_id"]), tt, str(r["_dst_id"]), p_dict))
+        except Exception:
+            continue
+
+    backend.execute(f"DROP TABLE {rel_name}")
+    backend.execute(create_rel_sql)
+
+    for ft, src_id, tt, dst_id, p_dict in saved_edges:
+        f_node = nodes_by_label.get(ft)
+        t_node = nodes_by_label.get(tt)
+        f_pk = (
+            "id"
+            if f_node is None or f_node.key_from == "AUTO_ID" or callable(f_node.key_from)
+            else str(f_node.key_from)
+        )
+        t_pk = (
+            "id"
+            if t_node is None or t_node.key_from == "AUTO_ID" or callable(t_node.key_from)
+            else str(t_node.key_from)
+        )
+        q = f"MATCH (a:{ft} {{{f_pk}: $src}}), (b:{tt} {{{t_pk}: $dst}}) MERGE (a)-[r:{rel_name}]->(b)"
+        params: dict[str, Any] = {"src": src_id, "dst": dst_id}
+        if p_dict:
+            set_clauses = []
+            for pk_name, pv in p_dict.items():
+                params[f"p_{pk_name}"] = pv
+                set_clauses.append(f"r.{pk_name} = $p_{pk_name}")
+            q += " SET " + ", ".join(set_clauses)
+        with contextlib.suppress(Exception):
+            raw_conn.execute(q, parameters=params)
+
+
 def create_schema(
     backend: KgBackend, nodes: list[GraphNode], relations: list[GraphRelation], context: KgManager | None = None
 ) -> None:
     """Create node and relationship tables in the graph database (idempotent).
 
-    Creates CREATE NODE TABLE IF NOT EXISTS and CREATE REL TABLE IF NOT EXISTS statements
-    based on GraphNode and GraphRelationConfig. This function is safe to call
-    multiple times - it will not drop existing tables, allowing incremental additions.
-    Embedded nodes have their fields merged into parent tables.
+    Creates CREATE NODE TABLE IF NOT EXISTS and grouped multi-endpoint
+    CREATE REL TABLE IF NOT EXISTS statements based on GraphNode and GraphRelation.
+    This function is safe to call multiple times - it will not drop existing tables,
+    allowing incremental additions and schema evolution.
 
     Args:
         backend: KgBackend instance
@@ -337,12 +470,10 @@ def create_schema(
         relations: List of GraphRelationConfig objects
         context: Optional KgContext for collecting warnings
     """
-    # TODO: Handle schema evolution by detecting new node or relationship types dynamically
-    # and creating missing tables on the fly. This would allow adding new document types
-    # with extended schemas without requiring database restarts.
+    from genai_graph.kg.ingest.arrow_utils import arrow_type_contains_struct, pydantic_annotation_to_arrow
 
-    # Create node tables
     created_tables: set[str] = set()
+    nodes_by_label: dict[str, GraphNode] = {n.label: n for n in nodes}
     # For embedded configuration, we represent each embedded class as a
     # single MAP/STRUCT-typed column on the parent node.
     embedded_struct_fields_by_parent: dict[str, list[tuple[str, str]]] = {}
@@ -352,7 +483,7 @@ def create_schema(
         if not node.embedded_struct_classes:
             continue
 
-        parent_name = node.node_class.__name__
+        parent_name = node.label
         if parent_name not in embedded_struct_fields_by_parent:
             embedded_struct_fields_by_parent[parent_name] = []
 
@@ -402,10 +533,26 @@ def create_schema(
             struct_type = f"STRUCT({', '.join(struct_parts)})"
             embedded_struct_fields_by_parent[parent_name].append((field_name, struct_type))
 
+    # Check already existing tables when node.external is True so external tables
+    # (e.g. DocumentGraph's Folder / Document / MarkdownSection) are never altered needlessly.
+    existing_db_tables: set[str] = set()
+    try:
+        for row in backend.execute("CALL show_tables() RETURN *"):
+            if len(row) > 1:
+                existing_db_tables.add(str(row[1]))
+            elif row:
+                existing_db_tables.add(str(row[0]))
+    except Exception:
+        pass
+
     # Create node tables
     for node in nodes:
-        table_name = node.node_class.__name__
+        table_name = node.label
         if table_name in created_tables:
+            continue
+
+        if getattr(node, "external", False) and table_name in existing_db_tables:
+            created_tables.add(table_name)
             continue
 
         # Determine the primary key field
@@ -421,21 +568,19 @@ def create_schema(
         fields: list[str] = []
         field_names: set[str] = set()
         model_fields = node.node_class.model_fields
+        json_field_set = set(getattr(node, "json_fields", None) or set())
+        extra_cols = dict(getattr(node, "extra_columns", None) or {})
 
-        # Add primary key field first if needed
-        if key_from == "AUTO_ID" or callable(key_from) or key_from == "id":
-            # AUTO_ID generates UUID, callable computes key, or explicit 'id' field
-            # - all stored as STRING in the 'id' column
-            fields.append("id STRING")
-            field_names.add("id")
-        # If key_from is a different field name, that field will be added from model_fields
+        # Add primary key field first if needed (including synthesized PKs not on model_fields)
+        if key_from == "AUTO_ID" or callable(key_from) or key_from == "id" or key_field not in model_fields:
+            fields.append(f"{key_field} STRING")
+            field_names.add(key_field)
 
-        # Add other metadata fields
-        fields.append("name STRING")  # Node name from name_from (user-chosen)
-        fields.append("_original_name STRING")  # Original Pydantic 'name' field if it existed
-        fields.append("_created_at STRING")  # ISO timestamp
-        fields.append("_updated_at STRING")  # ISO timestamp
-        field_names.update({"name", "_original_name", "_created_at", "_updated_at"})
+        # Add other metadata fields (avoiding duplicate if key_field == 'name')
+        for meta_col in ("name", "_original_name", "_created_at", "_updated_at"):
+            if meta_col not in field_names:
+                fields.append(f"{meta_col} STRING")
+                field_names.add(meta_col)
 
         # Resolve embedded struct field types for this table, if any
         embedded_struct_fields = dict(embedded_struct_fields_by_parent.get(table_name, []))
@@ -444,27 +589,34 @@ def create_schema(
         metadata_field_names = {"id", "name", "created_at", "updated_at"}
 
         # Add regular fields (excluding any specified excluded_fields).
-        # If a field is declared as embedded, we override its scalar type with
-        # a STRUCT(...) definition so it becomes a MAP/STRUCT column.
         for field_name, field_info in model_fields.items():
-            # Skip metadata fields (they're added separately with _ prefix)
-            if field_name in metadata_field_names:
+            if field_name in metadata_field_names or field_name in field_names:
                 continue
             if field_name not in node.excluded_fields:
-                if field_name in embedded_struct_fields:
+                if field_name in json_field_set:
+                    ladybug_type = "STRING"
+                elif field_name in embedded_struct_fields:
                     ladybug_type = embedded_struct_fields[field_name]
                 else:
+                    arrow_candidate = pydantic_annotation_to_arrow(field_info.annotation)
+                    if arrow_type_contains_struct(arrow_candidate):
+                        continue
                     ladybug_type = _get_ladybug_type(field_info.annotation)
-                    # For pre-computed list[float] fields with a known embedding dimension,
-                    # use FLOAT[N] so Ladybug can build a vector index on them.
                     if ladybug_type == "FLOAT[]" and field_name in node.embedding_field_dimensions:
                         ladybug_type = f"FLOAT[{node.embedding_field_dimensions[field_name]}]"
                 fields.append(f"{field_name} {ladybug_type}")
                 field_names.add(field_name)
 
+        # Add extra columns declared on GraphNode (e.g. context columns, ontology grounding)
+        for extra_col_name, extra_col_type in extra_cols.items():
+            if extra_col_name in field_names or extra_col_name in node.excluded_fields:
+                continue
+            lb_type = _get_ladybug_type(extra_col_type)
+            fields.append(f"{extra_col_name} {lb_type}")
+            field_names.add(extra_col_name)
+
         # Add embedding columns for index_fields when embeddings are enabled.
         if node.index_fields:
-            # Pre-fetch all known embedding model infos for dimension lookup (no API key needed).
             try:
                 all_models = {item.id: item for item in EmbeddingsFactory.known_list()}
             except Exception:
@@ -490,10 +642,6 @@ def create_schema(
                     continue
                 ladybug_embedding_type = f"FLOAT[{embedding_dim}]"
                 if embedding_field in field_names:
-                    # The field already exists (e.g. as a pre-computed list[float]
-                    # Pydantic field like L3.description_embedding added by the
-                    # model_fields loop as FLOAT[]).  Upgrade it to FLOAT[N] so
-                    # Ladybug can build a vector index on it.
                     for i, f in enumerate(fields):
                         if f == f"{embedding_field} FLOAT[]":
                             fields[i] = f"{embedding_field} {ladybug_embedding_type}"
@@ -510,36 +658,51 @@ def create_schema(
         _add_missing_columns(backend, table_name, fields)
         created_tables.add(table_name)
 
-    # Create relationship tables with properties from p_*_ fields or relation.properties
+    # Group relationship definitions by rel_name to emit multi-endpoint CREATE REL TABLE statements!
+    grouped_pairs: dict[str, list[tuple[str, str]]] = {}
+    grouped_props: dict[str, dict[str, str]] = {}
+
     for relation in relations:
         from_table = relation.from_node.label
         to_table = relation.to_node.label
         rel_name = relation.name
 
-        # Check if properties are explicitly defined (e.g., from Neo4j mappings)
-        rel_properties = []
+        pair = (from_table, to_table)
+        pairs_for_rel = grouped_pairs.setdefault(rel_name, [])
+        if pair not in pairs_for_rel:
+            pairs_for_rel.append(pair)
+
+        props_for_rel = grouped_props.setdefault(rel_name, {})
+        candidate_props: list[tuple[str, str]] = []
         if hasattr(relation, "properties") and relation.properties:
-            # Use properties from GraphRelation (Fix 2: Support Neo4j property mappings)
             for prop_name, prop_type in relation.properties.items():
-                ladybug_type = _get_ladybug_type(prop_type)
-                rel_properties.append(f"{prop_name} {ladybug_type}")
+                candidate_props.append((prop_name, _get_ladybug_type(prop_type)))
         elif hasattr(relation.to_node.node_class, "model_fields"):
-            # Fallback: Find p_*_ properties from the to_node class
             for field_name, field_info in relation.to_node.node_class.model_fields.items():
                 if field_name.startswith("p_") and field_name.endswith("_"):
-                    # Extract the property name without p_ prefix and _ suffix
                     prop_name = field_name[2:-1]
-                    ladybug_type = _get_ladybug_type(field_info.annotation)
-                    rel_properties.append(f"{prop_name} {ladybug_type}")
+                    candidate_props.append((prop_name, _get_ladybug_type(field_info.annotation)))
 
-        if rel_properties:
-            props_str = ", ".join(rel_properties)
-            create_rel_sql = f"CREATE REL TABLE IF NOT EXISTS {rel_name}(FROM {from_table} TO {to_table}, {props_str})"
+        for prop_name, lb_type in candidate_props:
+            if prop_name in props_for_rel and props_for_rel[prop_name] != lb_type:
+                raise ValueError(
+                    f"Conflicting property type for relationship '{rel_name}.{prop_name}': "
+                    f"'{props_for_rel[prop_name]}' vs '{lb_type}'"
+                )
+            props_for_rel[prop_name] = lb_type
+
+    for rel_name, pairs in grouped_pairs.items():
+        endpoints_str = ", ".join(f"FROM {ft} TO {tt}" for ft, tt in pairs)
+        prop_decls = [f"{pn} {pt}" for pn, pt in grouped_props[rel_name].items()]
+        if prop_decls:
+            create_rel_sql = f"CREATE REL TABLE IF NOT EXISTS {rel_name}({endpoints_str}, {', '.join(prop_decls)})"
         else:
-            create_rel_sql = f"CREATE REL TABLE IF NOT EXISTS {rel_name}(FROM {from_table} TO {to_table})"
+            create_rel_sql = f"CREATE REL TABLE IF NOT EXISTS {rel_name}({endpoints_str})"
 
         logger.debug(f"Creating relationship table: {create_rel_sql}")
         backend.execute(create_rel_sql)
+        _ensure_multi_endpoint_rel_table(backend, rel_name, pairs, prop_decls, nodes_by_label, create_rel_sql)
+        _add_missing_rel_columns(backend, rel_name, prop_decls)
 
 
 # Extraction helpers
@@ -596,7 +759,7 @@ def extract_graph_data(
 
     # Init buckets
     for node_info in nodes:
-        node_type = node_info.node_class.__name__
+        node_type = node_info.label
         nodes_data.ensure_type(node_type)
         node_registry[node_type] = set()
         id_registry[node_type] = {}
@@ -604,7 +767,7 @@ def extract_graph_data(
     # Nodes
     embeddings_handlers: dict[str, EmbeddingsHandler] = {}
     for node_info in nodes:
-        node_type = node_info.node_class.__name__
+        node_type = node_info.label
 
         # Process ALL field paths for this node type, not just the first one
         field_paths_to_process = node_info.field_paths or [None]

@@ -217,7 +217,7 @@ def _table_columns(backend: KgBackend, table: str) -> set[str]:
     Returns an empty set when the table does not exist (e.g. a fresh DB that has
     never been ingested) so callers can fall back instead of crashing.
     """
-    col_cache: dict[str, set[str]] = getattr(backend, "_docgraph_col_cache", None)
+    col_cache = getattr(backend, "_docgraph_col_cache", None)
     if col_cache is None:
         col_cache = {}
         with contextlib.suppress(Exception):
@@ -638,6 +638,18 @@ def apply_document_summary(
     )
 
 
+@overload
+def get_document_toc(
+    backend: KgBackend, document_id: str, return_query: Literal[False] = False
+) -> list[dict[str, Any]]: ...
+
+
+@overload
+def get_document_toc(
+    backend: KgBackend, document_id: str, return_query: Literal[True]
+) -> tuple[list[dict[str, Any]], str]: ...
+
+
 def get_document_toc(
     backend: KgBackend, document_id: str, return_query: bool = False
 ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], str]:
@@ -656,7 +668,7 @@ def get_document_toc(
     # Document exists but its MarkdownSection table was dropped (e.g. after a partial
     # drop) — degrade to an empty TOC rather than raising a binder error.
     if not _has_table(backend, _SECTION_LABEL):
-        result: list[dict[str, Any]] = []
+        result = []
         query = f"-- No sections table for document: {document_id}"
         return (result, query) if return_query else result
 
@@ -1056,6 +1068,18 @@ def _collect_subtree_section_ids(toc_rows: list[dict[str, Any]], root_section_id
 
     collect(root_section_id)
     return ids
+
+
+@overload
+def reconstruct_section(
+    backend: KgBackend, section_id: str, return_query: Literal[False] = False
+) -> str | None: ...
+
+
+@overload
+def reconstruct_section(
+    backend: KgBackend, section_id: str, return_query: Literal[True]
+) -> tuple[str | None, str]: ...
 
 
 def reconstruct_section(
@@ -1462,7 +1486,7 @@ def search_sections(
             logger.debug("Semantic search unavailable: {}", exc)
             sem = []
 
-    kw: list[dict[str, Any]] = []
+    kw = []
     if mode in ("hybrid", "all", "bm25", "fts") or (mode in ("semantic", "vector") and not sem):
         kw = _keyword_section_hits(backend, query, limit, folder_id=folder_id, allowed=allowed)
 
@@ -1755,17 +1779,17 @@ def execute_image_query(
                 if not ctx.is_admin and doc_principals is not None and not ctx.has_access(doc_principals):
                     return f"Access Denied: You do not have permission to access image '{image_ref}'."
 
-                caption_context = row.get("caption") or row.get("description")
+                caption_context = cast("str | None", row.get("caption") or row.get("description"))
                 img_format = row.get("format") or "png"
                 if row.get("base64_data"):
                     b64_from_db = row.get("base64_data")
                 elif row.get("path"):
-                    candidate_path = row.get("path")
+                    candidate_path = cast("str", row.get("path"))
         except Exception as exc:
             logger.debug("Error looking up image {}: {}", image_ref, exc)
 
     if b64_from_db:
-        mime_type = f"image/{img_format.lower()}"
+        mime_type: str | None = f"image/{img_format.lower()}"
         if img_format.lower() in ("jpg", "jpeg"):
             mime_type = "image/jpeg"
         data_url = f"data:{mime_type};base64,{b64_from_db}"

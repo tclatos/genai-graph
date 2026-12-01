@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -73,7 +73,7 @@ class UserContext(BaseModel):
 CURRENT_USER_CONTEXT: ContextVar[UserContext | None] = ContextVar("current_user_context", default=None)
 
 
-def set_active_user_context(context: UserContext | None) -> Any:
+def set_active_user_context(context: UserContext | None) -> Token[UserContext | None]:
     """Set the active UserContext for the current execution thread or async task."""
     return CURRENT_USER_CONTEXT.set(context)
 

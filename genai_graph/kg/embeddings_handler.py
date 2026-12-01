@@ -43,7 +43,8 @@ class EmbeddingsHandler:
         elif embeddings_id:
             self.embeddings_id = embeddings_id
         else:
-            # Legacy: resolve tag to ID
+            # Legacy: resolve tag to ID (embeddings_tag is truthy here by the guard above)
+            assert embeddings_tag
             resolved = EmbeddingsFactory.resolve_embeddings_identifier(embeddings_tag)
             self.embeddings_id = resolved
 

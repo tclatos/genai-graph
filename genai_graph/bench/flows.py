@@ -201,7 +201,7 @@ def route_markdownize_task(
     # The generic ingestion workflows write `<stem>_<suffix>.md` (e.g.
     # `report_pdf.md`); restage each doc's output under the bench naming
     # contract (`<doc>_pdf.md`) expected by the graph-build tasks.
-    results: list[str] = []
+    results = []
     missing: list[str] = []
     for doc, src_p in source_paths.items():
         produced = saved_p / f"{src_p.stem}_{src_p.suffix.lstrip('.')}.md"
@@ -358,7 +358,9 @@ def run_question_task(
     try:
         from langchain_openai.chat_models import _client_utils
 
-        _client_utils._cached_async_httpx_client.cache_clear()
+        async_client = getattr(_client_utils, "_cached_async_httpx_client", None)
+        if async_client is not None:
+            async_client.cache_clear()
     except Exception:
         pass
 
@@ -368,7 +370,9 @@ def run_question_task(
     try:
         from langchain_openai.chat_models import _client_utils
 
-        _client_utils._cached_async_httpx_client.cache_clear()
+        async_client = getattr(_client_utils, "_cached_async_httpx_client", None)
+        if async_client is not None:
+            async_client.cache_clear()
     except Exception:
         pass
 
@@ -400,7 +404,9 @@ def grade_run_task(
     try:
         from langchain_openai.chat_models import _client_utils
 
-        _client_utils._cached_async_httpx_client.cache_clear()
+        async_client = getattr(_client_utils, "_cached_async_httpx_client", None)
+        if async_client is not None:
+            async_client.cache_clear()
     except Exception:
         pass
 
@@ -410,7 +416,9 @@ def grade_run_task(
     try:
         from langchain_openai.chat_models import _client_utils
 
-        _client_utils._cached_async_httpx_client.cache_clear()
+        async_client = getattr(_client_utils, "_cached_async_httpx_client", None)
+        if async_client is not None:
+            async_client.cache_clear()
     except Exception:
         pass
 

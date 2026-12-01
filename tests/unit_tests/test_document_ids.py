@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from genai_graph.kg.ids import (
+    IdKind,
     ParsedId,
     is_bare_digest,
     make_id,
@@ -17,8 +18,8 @@ DIGEST = "aba538ff22367499"
 
 @pytest.mark.unit
 @pytest.mark.parametrize("kind", ["srcfold", "mdfold", "file"])
-def test_make_id_round_trips_through_parse_id(kind: str) -> None:
-    assert parse_id(make_id(kind, DIGEST)) == ParsedId(kind=kind, digest=DIGEST)  # type: ignore[arg-type]
+def test_make_id_round_trips_through_parse_id(kind: IdKind) -> None:
+    assert parse_id(make_id(kind, DIGEST)) == ParsedId(kind=kind, digest=DIGEST)
 
 
 @pytest.mark.unit

@@ -19,7 +19,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:  # pragma: no cover - type checking only
-    from genai_graph.kg.ingest.lineage import MarkdownLineage
+    from genai_graph.kg.ingest.lineage import LineageImportError, MarkdownLineage
 
 
 class KgOutcome(BaseModel):
@@ -511,7 +511,7 @@ class KgManager(BaseModel):
 
         return info
 
-    def get_data_lineage(self) -> tuple[list[MarkdownLineage], list[LineageImportError]]:  # noqa: F821
+    def get_data_lineage(self) -> tuple[list[MarkdownLineage], list[LineageImportError]]:
         """Return data lineage entries for JSON/Markdown/source artifacts.
 
         This delegates to :mod:`genai_graph.kg.ingest.lineage` so that

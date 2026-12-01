@@ -292,8 +292,8 @@ def _fetch_graph_data(
                             edge_props[key] = value
 
                     # Get source and destination from _src and _dst in the relationship
-                    src_ladybug_id = _serialize_ladybug_id(path_rel.get("_src"))
-                    dst_ladybug_id = _serialize_ladybug_id(path_rel.get("_dst"))
+                    src_ladybug_id: str | None = _serialize_ladybug_id(path_rel.get("_src"))
+                    dst_ladybug_id: str | None = _serialize_ladybug_id(path_rel.get("_dst"))
 
                     if not src_ladybug_id or not dst_ladybug_id:
                         continue

@@ -13,6 +13,8 @@ The main ``create_kg_flow`` is structured as a DAG:
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from loguru import logger
 from prefect import flow, get_run_logger
 from prefect.artifacts import create_markdown_artifact
@@ -42,13 +44,17 @@ from genai_graph.orchestration.tasks import (
     summarize_warnings_task,
 )
 
+if TYPE_CHECKING:
+    from genai_graph.kg.backend import KgBackend
+    from genai_graph.kg.manager import KgManager
+
 # Ladybug is an embedded database; we must avoid multi-process execution.
 # A thread pool with workers > 1 allows parallel export tasks while
 # ingestion tasks remain serial (submitted one at a time in the flow).
 _DEFAULT_MAX_WORKERS = 4
 
 
-@flow(name="create_kg_flow", task_runner=ThreadPoolTaskRunner(max_workers=_DEFAULT_MAX_WORKERS))  # type: ignore[call-overload]
+@flow(name="create_kg_flow", task_runner=ThreadPoolTaskRunner(max_workers=_DEFAULT_MAX_WORKERS))  # type: ignore[arg-type]
 def create_kg_flow(
     config_name: str | None = None,
     delete_first: bool = False,
@@ -258,11 +264,11 @@ def create_kg_flow(
 
 def _run_export_phase(
     cfg_name: str,
-    backend: object,
+    backend: KgBackend,
     collector: ParquetCollector,
     warnings: list[str],
     do_export_html: bool,
-    manager: object,
+    manager: KgManager,
 ) -> None:
     """Run all export tasks concurrently.
 

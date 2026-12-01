@@ -21,6 +21,7 @@ import hashlib
 import importlib
 import json
 import re
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -506,7 +507,7 @@ class LinkMLSchemaCompiler:
 
     def __init__(
         self,
-        schema_paths: list[str | Path] | str | Path,
+        schema_paths: Sequence[str | Path] | str | Path,
         generated_modules: dict[str, str | ModuleType] | str | ModuleType,
         root_classes: list[str] | None = None,
         external_nodes: list[GraphNode] | None = None,
@@ -646,9 +647,7 @@ class LinkMLSchemaCompiler:
             cls_def = sv.get_class(cls_name)
             anns = getattr(cls_def, "annotations", None)
 
-            is_node = role == "node" or (
-                role == "view_root" and _is_truthy(get_annotation_value(anns, "kg_node"))
-            )
+            is_node = role == "node" or (role == "view_root" and _is_truthy(get_annotation_value(anns, "kg_node")))
             if not is_node:
                 continue
 
@@ -695,7 +694,7 @@ class LinkMLSchemaCompiler:
                 tmpl = name_template
                 fb_tuple = tuple(c for c in fallback_candidates if c in induced_slots or c == key_from)
 
-                def _make_name_fn(_t: str = tmpl, _fb: tuple[str, ...] = fb_tuple) -> Any:
+                def _make_name_fn(_t: str = tmpl, _fb: tuple[str, ...] = fb_tuple) -> Callable[[dict[str, Any], str], str]:
                     def _name_fn(data: dict[str, Any], node_type: str) -> str:
                         return _format_name_template(_t, data, _fb, f"{node_type}_unnamed")
 
@@ -757,9 +756,7 @@ class LinkMLSchemaCompiler:
                             extra_columns[str(col_name)] = "STRING"
                         tgt = item.get("from_external_node") or item.get("target")
                         direction: Literal["in", "out"] = (
-                            "in"
-                            if item.get("from_external_node") or item.get("direction") == "in"
-                            else "out"
+                            "in" if item.get("from_external_node") or item.get("direction") == "in" else "out"
                         )
                         context_links.append(
                             ContextLinkSpec(
@@ -859,7 +856,9 @@ class LinkMLSchemaCompiler:
                     if targets and (rel_name or is_inlined_node):
                         eff_rel_name = str(rel_name or f"HAS_{s_name.upper()}")
                         rel_dir: Literal["out", "in"] = (
-                            "in" if str(get_annotation_value(s_anns, "kg_relation_direction") or "out") == "in" else "out"
+                            "in"
+                            if str(get_annotation_value(s_anns, "kg_relation_direction") or "out") == "in"
+                            else "out"
                         )
                         if is_inlined_node and storage_mode != "json":
                             explicit_excluded.add(s_name)
@@ -925,7 +924,11 @@ class LinkMLSchemaCompiler:
                 merged_ec.update(extra_columns)
                 base_fields = set(getattr(gnode.node_class, "model_fields", {}).keys())
                 for mf_name, mf_info in getattr(pyd_cls, "model_fields", {}).items():
-                    if mf_name in base_fields or mf_name in explicit_excluded or mf_name in ("created_at", "updated_at"):
+                    if (
+                        mf_name in base_fields
+                        or mf_name in explicit_excluded
+                        or mf_name in ("created_at", "updated_at")
+                    ):
                         continue
                     if mf_name in json_fields:
                         merged_ec.setdefault(mf_name, "STRING")
@@ -1320,12 +1323,7 @@ def _merge_node_properties(
             merged[k] = combined
         elif isinstance(v, str) and v in ("{}", "[]") and old_v not in (None, "", "{}", "[]"):
             continue
-        elif (
-            isinstance(v, str)
-            and isinstance(old_v, str)
-            and v.startswith("{")
-            and old_v.startswith("{")
-        ):
+        elif isinstance(v, str) and isinstance(old_v, str) and v.startswith("{") and old_v.startswith("{"):
             try:
                 d_old = json.loads(old_v)
                 d_new = json.loads(v)
@@ -1441,7 +1439,8 @@ def extract_graph_data_v2(
             if c_val is not None and cl.column and not item_data.get(cl.column):
                 item_data[cl.column] = str(c_val)
 
-        # Compute PK
+        # Compute PK (always a str after the None guard below)
+        pk_val: str | None
         if nspec.key_template and not item_data.get(nspec.key_from):
             pk_val = render_key_template(nspec.key_template, item_data, ctx)
             item_data[nspec.key_from] = pk_val
@@ -1468,7 +1467,9 @@ def extract_graph_data_v2(
 
         # Extract inlined child nodes, slot relations, and inline edge classes BEFORE stripping excluded fields
         for sr in nspec.slot_relations:
-            slot_val = getattr(raw_obj, sr.slot_name, None) if hasattr(raw_obj, sr.slot_name) else item_data.get(sr.slot_name)
+            slot_val = (
+                getattr(raw_obj, sr.slot_name, None) if hasattr(raw_obj, sr.slot_name) else item_data.get(sr.slot_name)
+            )
             if slot_val is None or slot_val == "" or slot_val == []:
                 continue
             vals = slot_val if isinstance(slot_val, list) else [slot_val]
@@ -1490,7 +1491,9 @@ def extract_graph_data_v2(
                                 "extra": {
                                     **ctx.extra,
                                     "parent_pk": pk_val,
-                                    "parent_name": str(item_data.get(nspec.name_from) or item_data.get("name") or pk_val),
+                                    "parent_name": str(
+                                        item_data.get(nspec.name_from) or item_data.get("name") or pk_val
+                                    ),
                                     "parent_label": nspec.table_name,
                                     "slot_name": sr.slot_name,
                                 }
@@ -1503,14 +1506,30 @@ def extract_graph_data_v2(
                             v_dict = v.model_dump() if hasattr(v, "model_dump") else (v if isinstance(v, dict) else {})
                             for fn in getattr(child_spec.pydantic_class, "model_fields", {}):
                                 if fn.startswith("p_") and fn.endswith("_") and v_dict.get(fn) is not None:
-                                    edge_props[fn[2:-1]] = _enum_str(v_dict[fn]) if isinstance(v_dict[fn], Enum) else v_dict[fn]
+                                    edge_props[fn[2:-1]] = (
+                                        _enum_str(v_dict[fn]) if isinstance(v_dict[fn], Enum) else v_dict[fn]
+                                    )
                             if sr.direction == "out":
                                 pending_rels.append(
-                                    (nspec.table_name, pk_val, [child_spec.table_name], child_pk, sr.relation_name, edge_props)
+                                    (
+                                        nspec.table_name,
+                                        pk_val,
+                                        [child_spec.table_name],
+                                        child_pk,
+                                        sr.relation_name,
+                                        edge_props,
+                                    )
                                 )
                             else:
                                 pending_rels.append(
-                                    (child_spec.table_name, child_pk, [nspec.table_name], pk_val, sr.relation_name, edge_props)
+                                    (
+                                        child_spec.table_name,
+                                        child_pk,
+                                        [nspec.table_name],
+                                        pk_val,
+                                        sr.relation_name,
+                                        edge_props,
+                                    )
                                 )
                 else:
                     target_id = _normalize_key(str(_enum_str(v)))
@@ -1520,9 +1539,7 @@ def extract_graph_data_v2(
                         )
                     else:
                         for t_lbl in sr.target_labels:
-                            pending_rels.append(
-                                (t_lbl, target_id, [nspec.table_name], pk_val, sr.relation_name, {})
-                            )
+                            pending_rels.append((t_lbl, target_id, [nspec.table_name], pk_val, sr.relation_name, {}))
 
         # Inline child edge slots (e.g. RequirementItem.citations -> EVIDENCED_BY)
         for s_name, edge_cls_name in nspec.inline_edge_slots.items():
@@ -1673,9 +1690,7 @@ def extract_graph_data_v2(
 
         # Flavor 1 & 4: Standard / polymorphic / enum-dispatched binary edge (+ hyper-edge aux relations)
         rel_name = (
-            str(_enum_str(e_data.get(espec.relation_from_slot)))
-            if espec.relation_from_slot
-            else espec.relation_name
+            str(_enum_str(e_data.get(espec.relation_from_slot))) if espec.relation_from_slot else espec.relation_name
         )
         to_id_raw = e_data.get(espec.to_slot) if espec.to_slot else None
         if rel_name and to_id_raw and espec.to_targets:
@@ -2107,8 +2122,10 @@ class LinkMLGraphFactory(KgFactory):
             payload_keys = set(payload.keys())
             best_vr = max(
                 matching_by_disc,
-                key=lambda vr: len(payload_keys & set(vr.pydantic_class.model_fields.keys()))
-                - len(set(vr.pydantic_class.model_fields.keys()) - payload_keys),
+                key=lambda vr: (
+                    len(payload_keys & set(vr.pydantic_class.model_fields.keys()))
+                    - len(set(vr.pydantic_class.model_fields.keys()) - payload_keys)
+                ),
             )
             return best_vr.pydantic_class
 
@@ -2134,11 +2151,7 @@ class LinkMLGraphFactory(KgFactory):
             return None
         try:
             text = file_path.read_text(encoding="utf-8")
-            raw = (
-                yaml.safe_load(text)
-                if file_path.suffix.lower() in (".yaml", ".yml")
-                else json.loads(text)
-            )
+            raw = yaml.safe_load(text) if file_path.suffix.lower() in (".yaml", ".yml") else json.loads(text)
             raw = self.preprocess_raw_payload(raw, file_path=file_path)
             if isinstance(raw, BaseModel):
                 model = raw
@@ -2500,12 +2513,16 @@ class LinkMLGraphFactory(KgFactory):
         relationships: list[RelationshipRecord] | None = None
         ingest_res: LinkMLIngestResult | None = None
 
-        if parquet_cache_dir and not force and self.is_parquet_cache_valid(
-            parquet_cache_dir,
-            source_path=source_path,
-            json_path=json_path,
-            source_paths=source_paths,
-            json_paths=json_paths,
+        if (
+            parquet_cache_dir
+            and not force
+            and self.is_parquet_cache_valid(
+                parquet_cache_dir,
+                source_path=source_path,
+                json_path=json_path,
+                source_paths=source_paths,
+                json_paths=json_paths,
+            )
         ):
             cached = self.load_parquet_cache(parquet_cache_dir)
             if cached is not None:

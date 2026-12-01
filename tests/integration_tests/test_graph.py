@@ -16,7 +16,7 @@ import pytest
 from pydantic import BaseModel, Field
 from rich.console import Console
 
-from genai_graph.kg.ingest import create_graph, restart_database
+from genai_graph.kg.ingest import create_graph
 from genai_graph.kg.schema import GraphNode, GraphRelation, GraphSchema
 
 console = Console()
@@ -167,11 +167,11 @@ def main() -> None:
     schema.print_schema_summary()
 
     with tempfile.TemporaryDirectory() as tmp:
-        from genai_graph.kg.backend import create_backend_from_config
+        from genai_graph.kg.backend import LadybugBackend
 
         db_path = f"{tmp}/demo.lbug"
-        backend = create_backend_from_config("default", db_path=db_path)
-        restart_database(backend)
+        backend = LadybugBackend()
+        backend.connect(db_path)
         create_graph(backend, SAMPLE_PROJECT, schema)
 
         for label in ["Project", "Company", "Person", "Risk", "TechStack"]:

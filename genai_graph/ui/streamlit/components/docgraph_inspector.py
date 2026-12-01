@@ -423,7 +423,7 @@ def _render_tabbed_view(
         st.subheader("Reconstruct Full Document Markdown")
         if st.button("Generate Complete Reconstructed Markdown", key="btn_recon"):
             with st.spinner("Reconstructing markdown from graph sections..."):
-                full_md = reconstruct_document(backend, doc_hash)
+                full_md = reconstruct_document(backend, doc_hash) or ""
             st.download_button(
                 "⬇️ Download Markdown",
                 data=full_md,

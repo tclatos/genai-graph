@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ console = Console()
 
 
 def compute_bench_summary(
-    scores: list[BenchScoreRecord | dict[str, Any]],
+    scores: Sequence[BenchScoreRecord | dict[str, Any]],
     profile_name: str = "default",
     agent_llm: str = "",
     judge_llm: str = "",
@@ -26,7 +27,7 @@ def compute_bench_summary(
     if total == 0:
         return BenchSummary(
             profile=profile_name,
-            total_questions=0,
+            n=0,  # alias of total_questions (populate_by_name accepts either)
             generated_at=datetime.now(UTC).isoformat(),
         )
 
@@ -35,7 +36,7 @@ def compute_bench_summary(
     incorrect = 0
     numeric_total = 0
     numeric_matched = 0
-    grounded_count = 0
+    grounded_count: float = 0
     error_counter: Counter[str] = Counter()
     total_tool_calls = 0
     total_in_tokens = 0
@@ -93,24 +94,26 @@ def compute_bench_summary(
     ocr_adj_n = max(0, total - ocr_errors)
     ocr_adj_acc = round(correct / ocr_adj_n, 4) if ocr_adj_n > 0 else (acc if total == 0 else 0.0)
 
+    # Alias kwargs are used for aliased fields: BenchSummary sets populate_by_name,
+    # so field names are equally valid at runtime, but mypy only sees the aliases.
     return BenchSummary(
         profile=profile_name,
-        total_questions=total,
+        n=total,  # alias of total_questions
         correct=correct,
         partial=partial,
         incorrect=incorrect,
-        accuracy=acc,
-        partial_accuracy=part_acc,
+        accuracy_correct=acc,  # alias of accuracy
+        accuracy_correct_or_partial=part_acc,  # alias of partial_accuracy
         total_dm_calls=total_dm_calls,
         total_dm_tokens=total_dm_tokens,
         total_dm_cost=round(total_dm_cost, 6) if total_dm_cost else None,
         ocr_errors=ocr_errors,
         ocr_adjusted_n=ocr_adj_n,
-        ocr_adjusted_accuracy=ocr_adj_acc,
+        ocr_adjusted_accuracy_correct=ocr_adj_acc,  # alias of ocr_adjusted_accuracy
         numeric_match_rate=num_rate,
-        numeric_total=numeric_total,
+        numeric_questions=numeric_total,  # alias of numeric_total
         numeric_matched=numeric_matched,
-        grounded_rate=ground_rate,
+        groundedness_rate=ground_rate,  # alias of grounded_rate
         error_breakdown=dict(error_counter),
         total_tool_calls=total_tool_calls,
         avg_tool_calls=round(total_tool_calls / total, 2),

@@ -7,6 +7,8 @@ It's been tested with Ladybug, but should work with limited change with other Cy
 
 """
 
+from typing import Any
+
 from langchain_community.graphs.graph_store import GraphStore
 
 # should work with langchain_community.graphs.graph_store.GraphStore
@@ -21,7 +23,7 @@ def get_cytoscape_json(graph: GraphStore) -> dict:
     Returns:
         dict: Cytoscape-compatible JSON with nodes and edges, excluding text_chunk nodes
     """
-    cyto_data = {"nodes": [], "edges": []}
+    cyto_data: dict[str, list[dict[str, Any]]] = {"nodes": [], "edges": []}
 
     # Query all nodes
     nodes_query = "MATCH (n) RETURN n"

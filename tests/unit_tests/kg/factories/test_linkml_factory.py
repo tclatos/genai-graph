@@ -128,7 +128,9 @@ class TestMultiEndpointRelDDL:
             "(:Opportunity {opportunity_id: 'alko', name: 'Alko'}), "
             "(:RfqAnalysis {analysis_id: 'a1', name: 'a1', report_type: 'rfq'})"
         )
-        backend.execute("MATCH (f:Folder {folder_id: 'f1'}), (a:RfqAnalysis {analysis_id: 'a1'}) CREATE (f)-[:HAS_ANALYSIS]->(a)")
+        backend.execute(
+            "MATCH (f:Folder {folder_id: 'f1'}), (a:RfqAnalysis {analysis_id: 'a1'}) CREATE (f)-[:HAS_ANALYSIS]->(a)"
+        )
 
         # Step 2: upgrade schema to add (Opportunity -> RfqAnalysis)
         r_opp = GraphRelation(from_node=opp_n, to_node=ana_n, name="HAS_ANALYSIS")
@@ -484,9 +486,7 @@ classes:
             gen_mod.Asset(id="ASSET_6807", identifiant="6807", type=gen_mod.AssetKind.SIGNAL, track_ids=[]),
             gen_mod.Asset(id="ASSET_6804a", identifiant="6804a", type=gen_mod.AssetKind.SWITCH, track_ids=[]),
         ],
-        positions=[
-            gen_mod.SwitchPositionEdge(id="P1", route_id="ROUTE_1", asset_id="ASSET_6804a", position="DROITE")
-        ],
+        positions=[gen_mod.SwitchPositionEdge(id="P1", route_id="ROUTE_1", asset_id="ASSET_6804a", position="DROITE")],
     )
 
     res = factory.ingest_models(
@@ -520,8 +520,7 @@ classes:
     assert df_edges.iloc[0]["quote"] == "Signal 6807 on track 1"
 
     df_pos = backend.execute_get_as_df(
-        "MATCH (r:RouteItem {id: 'ROUTE_1'})-[p:REQUIRES_POS]->(sw:Asset {id: 'ASSET_6804a'}) "
-        "RETURN p.position AS pos",
+        "MATCH (r:RouteItem {id: 'ROUTE_1'})-[p:REQUIRES_POS]->(sw:Asset {id: 'ASSET_6804a'}) RETURN p.position AS pos",
         union=False,
     )
     assert len(df_pos) == 1
@@ -758,4 +757,3 @@ classes:
     assert rows[1]["dim"] == "sla"
     assert rows[1]["cls"] == "STANDARD"
     assert rows[1]["name"] == "Service Desk [sla]"
-

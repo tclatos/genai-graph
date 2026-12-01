@@ -166,11 +166,15 @@ class ResolvedSchema(BaseModel):
                 ``_parse_baml_descriptions(your_baml_file_map)`` to enrich with
                 BAML ``@description`` annotations.
         """
-        baml_docs = _parse_baml_descriptions(None) if descriptions is None else {
-            "classes": dict(descriptions.get("classes", {})),
-            "fields": {k: dict(v) for k, v in descriptions.get("fields", {}).items()},
-            "enums": dict(descriptions.get("enums", {})),
-        }
+        baml_docs = (
+            _parse_baml_descriptions(None)
+            if descriptions is None
+            else {
+                "classes": dict(descriptions.get("classes", {})),
+                "fields": {k: dict(v) for k, v in descriptions.get("fields", {}).items()},
+                "enums": dict(descriptions.get("enums", {})),
+            }
+        )
         schema_doc = getattr(schema, "documentation", None)
         enum_doc_objects: dict[str, Any] = {}
         if schema_doc is not None:
@@ -303,11 +307,7 @@ class ResolvedSchema(BaseModel):
                 )
                 seen_field_names.add(extra_name)
 
-            ontology_meta = (
-                schema.ontology_grounding.get(node_name)
-                or schema.ontology_grounding.get(cls_name)
-                or {}
-            )
+            ontology_meta = schema.ontology_grounding.get(node_name) or schema.ontology_grounding.get(cls_name) or {}
 
             nodes_out.append(
                 ResolvedNode(
@@ -337,11 +337,7 @@ class ResolvedSchema(BaseModel):
                         if isinstance(prop_ann, str) and prop_ann.isupper()
                         else _get_ladybug_type_for_field(prop_ann)
                     )
-                    prop_human = (
-                        prop_ann.lower()
-                        if isinstance(prop_ann, str)
-                        else _humanize_type_compact(prop_ann)
-                    )
+                    prop_human = prop_ann.lower() if isinstance(prop_ann, str) else _humanize_type_compact(prop_ann)
                     props_out.append(
                         ResolvedRelationProperty(
                             name=prop_name,

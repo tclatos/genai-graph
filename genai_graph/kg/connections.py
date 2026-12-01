@@ -35,7 +35,7 @@ import contextlib
 import os
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -272,7 +272,7 @@ def release_connection(target: str, *, backend: str = DEFAULT_BACKEND) -> None:
 
 
 @contextmanager
-def connection(target: str, *, backend: str = DEFAULT_BACKEND, **options: Any) -> Iterator[KgBackend]:
+def connection(target: str, *, backend: str = DEFAULT_BACKEND, **options: Any) -> Generator[KgBackend]:
     """Yield a connection for *target* and release it on exit."""
     yield get_connection(target, backend=backend, **options)
     release_connection(target, backend=backend)

@@ -119,7 +119,7 @@ class DocumentGraphApp(App[None]):
         ("o", "open_source", "Open source"),
     ]
 
-    def action_quit(self) -> None:
+    async def action_quit(self) -> None:
         """Quit one level at a time: dismiss modal if open, otherwise exit app."""
         if len(self.screen_stack) > 1:
             self.pop_screen()
@@ -182,12 +182,13 @@ class DocumentGraphApp(App[None]):
                 ),
             )
             leaf.allow_expand = True
-        node.data.loaded = True
+        if node.data is not None:
+            node.data.loaded = True
 
     def _load_sections(self, node: TreeNode, content_hash: str) -> None:
         toc = get_document_toc(self.backend, content_hash)
         by_parent: dict[str | None, list[dict[str, Any]]] = {}
-        for row in toc:  # type: ignore[union-attr]
+        for row in toc:
             by_parent.setdefault(row["parent_section_id"], []).append(row)
 
         def add_children(parent_node: TreeNode, parent_id: str | None) -> None:
@@ -217,7 +218,8 @@ class DocumentGraphApp(App[None]):
             add_children(node, roots[0]["section_id"])
         else:
             add_children(node, None)
-        node.data.loaded = True
+        if node.data is not None:
+            node.data.loaded = True
 
     def on_tree_node_expanded(self, event: Tree.NodeExpanded) -> None:
         node = event.node
@@ -315,7 +317,7 @@ class DocumentGraphApp(App[None]):
             text = f"*(Error loading content: {exc})*"
 
         clean_meta = meta_text.replace("\n[yellow]⏳ Loading content...[/yellow]", "")
-        self.app.call_from_thread(self._finish_content, text, clean_meta)
+        self.app.call_from_thread(self._finish_content, text, clean_meta)  # type: ignore[arg-type]
 
     async def _finish_content(self, text: str, clean_meta: str) -> None:
         self.query_one("#meta", Static).update(clean_meta)

@@ -5,6 +5,27 @@ This document provides guidelines for AI coding agents working on this codebase.
 See also **[Agents_Skills.md](Agents_Skills.md)** for step-by-step procedures
 (merging node types, assessing dead fields, adding nodes, etc.).
 
+## Type Checking
+
+**Type checker: [ty](https://docs.astral.sh/ty/) (Astral).** Configuration lives in
+`pyproject.toml` under `[tool.ty]` (the generated `genai_graph/baml_client/` code is
+excluded); VS Code support comes from the `astral-sh.ty` extension (recommended in
+`.vscode/extensions.json`).
+
+- **Run `just ty` after every code change** (or `uv run ty check`) and fix reported
+diagnostics before you consider the work done.
+- Scope the check while iterating: `just ty genai_graph/kg/` — then run the full check
+before finishing.
+- Lint/format with `just lint` / `just fmt` (ruff).
+- Suppress a diagnostic only with a targeted inline comment naming the rule, e.g.
+`# ty: ignore[invalid-argument-type]`, and only when the code is correct but the checker
+cannot know it (dynamic shims, third-party stub gaps). Never use blanket ignores to make
+errors disappear; fix the types instead.
+- Stale `# type: ignore` comments are reported as `unused-type-ignore-comment` warnings —
+remove them when the underlying issue is fixed.
+- When a signature change fixes diagnostics, prefer widening/annotating types over
+changing runtime behavior.
+
 ## Data Modeling Guidelines
 
 ### Use Pydantic Models (Strongly Preferred)

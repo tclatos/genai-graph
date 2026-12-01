@@ -17,8 +17,9 @@ from __future__ import annotations
 import random
 import shutil
 import time
+from collections.abc import Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from loguru import logger
 
@@ -46,6 +47,7 @@ def _convert_pdf(pdf_path: Path, markdownize_profile: str = "medium", vlm_model:
     def _sync_convert(conv_obj: Any, path: Path) -> str:
         ret = conv_obj.convert(path)
         if inspect.isawaitable(ret):
+            coro = cast("Coroutine[Any, Any, Any]", ret)
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
@@ -55,9 +57,9 @@ def _convert_pdf(pdf_path: Path, markdownize_profile: str = "medium", vlm_model:
                 import concurrent.futures
 
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    ret = pool.submit(asyncio.run, ret).result()
+                    ret = pool.submit(asyncio.run, coro).result()
             else:
-                ret = asyncio.run(ret)
+                ret = asyncio.run(coro)
         if hasattr(ret, "content"):
             return str(ret.content)
         return str(ret)
@@ -282,6 +284,7 @@ def markdownize_targets_batch(
     def _sync_batch_convert(conv_obj: Any, paths: list[Path]) -> dict[str, str]:
         ret = conv_obj.batch_convert(paths)
         if inspect.isawaitable(ret):
+            coro = cast("Coroutine[Any, Any, Any]", ret)
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
@@ -290,9 +293,9 @@ def markdownize_targets_batch(
                 import concurrent.futures
 
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    ret = pool.submit(asyncio.run, ret).result()
+                    ret = pool.submit(asyncio.run, coro).result()
             else:
-                ret = asyncio.run(ret)
+                ret = asyncio.run(coro)
         return ret
 
     # If multiple files and converter has batch_convert, run batch conversion (for PDFs only)

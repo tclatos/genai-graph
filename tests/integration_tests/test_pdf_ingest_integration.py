@@ -87,7 +87,9 @@ def _fake_synthesize_doc_summary(**kwargs: Any) -> tuple[str, str]:
 class TestPdfIngestIntegration:
     """End-to-end integration test for converting PDF, ingesting into Ladybug, and navigating."""
 
-    def test_pdf_conversion_and_algorithmic_ingest(self, graph_backend: LadybugBackend, converted_md_corpus: Path) -> None:
+    def test_pdf_conversion_and_algorithmic_ingest(
+        self, graph_backend: LadybugBackend, converted_md_corpus: Path
+    ) -> None:
         """Test algorithmic ingestion of markdown generated from sample-pdf-a4-size.pdf."""
         factory = DocumentGraphFactory(sources=[str(converted_md_corpus)])
         result = ingest_document_graph(graph_backend, factory)

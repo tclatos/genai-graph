@@ -25,6 +25,7 @@ from genai_graph.kg.schema.core import GraphNode, GraphRelation, GraphSchema
 if TYPE_CHECKING:
     from genai_graph.kg.ingest.extract import RelationshipRecord
     from genai_graph.kg.ingest.merge import NodeDataCollection
+    from genai_graph.neo4j_import.schema_analyzer import SchemaInfo
 
 
 class Neo4jNodeMapping(BaseModel):
@@ -119,7 +120,7 @@ class Neo4jFactory(KgFactory):
     neo4j_export_file: str
 
     # Caches for processed data
-    _schema_info: Any = None
+    _schema_info: "SchemaInfo | None" = None
     _node_data: dict[str, list[dict[str, Any]]] = {}
     _rel_data: dict[str, list[dict[str, Any]]] = {}
     _initialized: bool = False
@@ -275,8 +276,8 @@ class Neo4jFactory(KgFactory):
         }
         self._rel_data[rel_key].append(rel_record)
 
-    def get_schema_info(self) -> Any:
-        """Return the analyzed schema information."""
+    def get_schema_info(self) -> "SchemaInfo | None":
+        """Return the analyzed schema information (None before the first export load)."""
         return self._schema_info
 
     def get_node_labels(self) -> dict[str, str]:  # type: ignore[override]
@@ -493,28 +494,28 @@ class Neo4jImportFactory(Neo4jFactory):
 
         # Build GraphRelation list from relation mappings
         graph_relations: list[GraphRelation] = []
-        for mapping in relation_mappings:
-            from_graph_node = node_by_class.get(mapping.from_node)
-            to_graph_node = node_by_class.get(mapping.to_node)
+        for rel_mapping in relation_mappings:
+            from_graph_node = node_by_class.get(rel_mapping.from_node)
+            to_graph_node = node_by_class.get(rel_mapping.to_node)
             if from_graph_node is None or to_graph_node is None:
                 logger.warning(
-                    f"Skipping relation {mapping.rel_name!r}: "
-                    f"from_node {mapping.from_node.__name__!r} or "
-                    f"to_node {mapping.to_node.__name__!r} not found in node mappings"
+                    f"Skipping relation {rel_mapping.rel_name!r}: "
+                    f"from_node {rel_mapping.from_node.__name__!r} or "
+                    f"to_node {rel_mapping.to_node.__name__!r} not found in node mappings"
                 )
                 continue
 
             # Transfer property_mappings to GraphRelation
             rel_properties = None
-            if mapping.property_mappings:
-                rel_properties = {target_prop: str for _, target_prop in mapping.property_mappings.items()}
+            if rel_mapping.property_mappings:
+                rel_properties = {target_prop: str for _, target_prop in rel_mapping.property_mappings.items()}
 
             graph_relations.append(
                 GraphRelation(
                     from_node=from_graph_node,
                     to_node=to_graph_node,
-                    name=mapping.rel_name,
-                    description=mapping.description,
+                    name=rel_mapping.rel_name,
+                    description=rel_mapping.description,
                     properties=rel_properties,
                 )
             )

@@ -232,7 +232,9 @@ class TestTocYaml:
         assert payload["description"] == "Description of alpha.md."
         assert payload["sections"][0]["description"].startswith("Description of ")
 
-    def test_document_toc_yaml_omits_summaries_by_default(self, ingested_backend: LadybugBackend, fake_llm: None) -> None:
+    def test_document_toc_yaml_omits_summaries_by_default(
+        self, ingested_backend: LadybugBackend, fake_llm: None
+    ) -> None:
         summarize_document(ingested_backend, "alpha.md", SummarizationConfig(summary_min_tokens=1))
 
         default = yaml.safe_load(document_toc_yaml(ingested_backend, "alpha.md"))

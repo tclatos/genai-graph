@@ -351,14 +351,14 @@ class SchemaAnalyzer:
         print(f"\n{'─' * 60}")
         print("RELATIONSHIP TABLES.")
         print(f"{'─' * 60}")
-        for rel_type, info in sorted(self.schema.rel_tables.items()):
-            from_str = ", ".join(sorted(info.from_labels))
-            to_str = ", ".join(sorted(info.to_labels))
-            print(f"\n  {rel_type} ({info.count:,} relationships)")
+        for rel_type, rel_info in sorted(self.schema.rel_tables.items()):
+            from_str = ", ".join(sorted(rel_info.from_labels))
+            to_str = ", ".join(sorted(rel_info.to_labels))
+            print(f"\n  {rel_type} ({rel_info.count:,} relationships)")
             print(f"    From: [{from_str}]")
             print(f"    To: [{to_str}]")
-            if info.properties:
-                for prop_name, prop_info in sorted(info.properties.items()):
+            if rel_info.properties:
+                for prop_name, prop_info in sorted(rel_info.properties.items()):
                     types_str = ", ".join(prop_info.types)
                     nullable_str = " (nullable)" if prop_info.nullable else ""
                     print(f"    - {prop_name}: {types_str}{nullable_str}")

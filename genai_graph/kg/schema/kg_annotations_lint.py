@@ -81,9 +81,7 @@ VALID_SLOT_KG_ANNOTATIONS: frozenset[str] = frozenset(
     }
 )
 
-VALID_KG_ROLES: frozenset[str] = frozenset(
-    {"node", "edge", "view_root", "embedded", "json", "external", "ignore"}
-)
+VALID_KG_ROLES: frozenset[str] = frozenset({"node", "edge", "view_root", "embedded", "json", "external", "ignore"})
 VALID_MERGE_POLICIES: frozenset[str] = frozenset({"default", "prefer_specific_enum"})
 VALID_STORAGE_MODES: frozenset[str] = frozenset({"json", "struct", "exclude"})
 VALID_JSON_SHAPES: frozenset[str] = frozenset({"list", "kv_dict"})
@@ -241,7 +239,11 @@ def _extract_annotation_keys(anns: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if not anns:
         return out
-    keys = list(anns.keys()) if hasattr(anns, "keys") else (list(anns._as_dict.keys()) if hasattr(anns, "_as_dict") else [])
+    keys = (
+        list(anns.keys())
+        if hasattr(anns, "keys")
+        else (list(anns._as_dict.keys()) if hasattr(anns, "_as_dict") else [])
+    )
     for k in keys:
         tag = str(k)
         out[tag] = _get_ann_val(anns, tag)
@@ -292,8 +294,7 @@ def _check_raw_yaml_annotations_block(
                         "annotations with TypeError: Annotation.__init__()."
                     ),
                     suggestion=(
-                        f"Format '{tag}' as a YAML `|` block scalar or quoted flow string "
-                        f"(e.g. `{tag}: |\\n  - ...`)."
+                        f"Format '{tag}' as a YAML `|` block scalar or quoted flow string (e.g. `{tag}: |\\n  - ...`)."
                     ),
                 )
             )
@@ -394,9 +395,7 @@ def validate_kg_annotations(
             for cls_name, cls_body in (raw_doc.get("classes") or {}).items():
                 if not isinstance(cls_body, dict):
                     continue
-                raw_kg_count += _check_raw_yaml_annotations_block(
-                    cls_body.get("annotations"), cls_name, sp_str, issues
-                )
+                raw_kg_count += _check_raw_yaml_annotations_block(cls_body.get("annotations"), cls_name, sp_str, issues)
                 for attr_name, attr_body in (cls_body.get("attributes") or {}).items():
                     if isinstance(attr_body, dict):
                         raw_kg_count += _check_raw_yaml_annotations_block(

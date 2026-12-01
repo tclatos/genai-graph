@@ -27,11 +27,14 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from genai_tk.utils.tokens import count_tokens
 from loguru import logger
 from pydantic import BaseModel, Field, model_validator
+
+if TYPE_CHECKING:
+    from genai_graph.baml_client.runtime import BamlCallOptions
 
 try:
     from baml_py.logging import set_log_level
@@ -605,7 +608,7 @@ def anchor_toc_preamble(
     return anchored
 
 
-def _baml_result_to_model(model_cls: type[BaseModel], baml_result: Any) -> BaseModel:
+def _baml_result_to_model[ModelT: BaseModel](model_cls: type[ModelT], baml_result: Any) -> ModelT:
     """Convert a BAML-generated pydantic object into the project model of the same shape."""
     if isinstance(baml_result, model_cls):
         return baml_result
@@ -621,7 +624,7 @@ def _call_toc_preamble_llm(
 
         from genai_graph.baml_client import b
 
-        baml_options = create_baml_options(llm_id) or {}
+        baml_options = cast("BamlCallOptions", create_baml_options(llm_id) or {})
         baml_result = b.ExtractTocPreamble(
             filename=filename,
             toc_text=toc_text,
@@ -652,7 +655,7 @@ def _call_toc_preamble_llm(
             {toc_text}
             --- end excerpt ---
         """
-        llm_kwargs = {"max_tokens": max_tokens} if max_tokens is not None else {}
+        llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
         structured_llm = get_llm(llm_id, **llm_kwargs).with_structured_output(DocumentTocPreamble)
         result = structured_llm.invoke([("system", system), ("user", user)])
         if isinstance(result, DocumentTocPreamble):
@@ -885,7 +888,7 @@ def _call_branch_llm(
 
         from genai_graph.baml_client import b
 
-        baml_options = create_baml_options(llm_id) or {}
+        baml_options = cast("BamlCallOptions", create_baml_options(llm_id) or {})
         baml_result = b.ExtractBranchOutline(
             filename=filename,
             branch_title=branch_title,
@@ -896,7 +899,7 @@ def _call_branch_llm(
             summary_min_tokens=config.summary_min_tokens,
             baml_options=baml_options,
         )
-        return _baml_result_to_model(BranchOutline, baml_result)  # type: ignore[return-value]
+        return _baml_result_to_model(BranchOutline, baml_result)
     except Exception as exc:
         logger.debug("BAML branch extraction unavailable ({}); using LangChain structured output", exc)
 
@@ -909,7 +912,7 @@ def _call_branch_llm(
         branch_raw=branch_raw,
         config=config,
     )
-    llm_kwargs = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
     structured_llm = get_llm(llm_id, **llm_kwargs).with_structured_output(BranchOutline)
     out = structured_llm.invoke([("system", system), ("user", user)])
     if isinstance(out, BranchOutline):
@@ -975,7 +978,7 @@ def _synthesize_document_summary(
 
         from genai_graph.baml_client import b
 
-        baml_options = create_baml_options(llm_id) or {}
+        baml_options = cast("BamlCallOptions", create_baml_options(llm_id) or {})
         baml_result = b.SynthesizeDocumentSummary(
             filename=filename,
             preamble_text=preamble_excerpt,
@@ -984,7 +987,7 @@ def _synthesize_document_summary(
             max_summary_words=config.max_summary_words,
             baml_options=baml_options,
         )
-        res = _baml_result_to_model(DocumentSummarySynthesis, baml_result)  # type: ignore[assignment]
+        res = _baml_result_to_model(DocumentSummarySynthesis, baml_result)
         return _clean_text(res.document_description, config.max_description_chars), _clean_text(
             res.document_summary, config.max_summary_chars
         )
@@ -1217,7 +1220,7 @@ def _call_llm(
 
         from genai_graph.baml_client import b
 
-        baml_options = create_baml_options(llm_id) or {}
+        baml_options = cast("BamlCallOptions", create_baml_options(llm_id) or {})
         baml_result = b.ExtractOutline(
             filename=filename,
             headings=headings_block,
@@ -1226,7 +1229,7 @@ def _call_llm(
             max_summary_words=config.max_summary_words,
             baml_options=baml_options,
         )
-        return _baml_result_to_model(DocumentOutline, baml_result)  # type: ignore[return-value]
+        return _baml_result_to_model(DocumentOutline, baml_result)
     except Exception as exc:
         logger.debug("BAML outline extraction unavailable ({}); using LangChain structured output", exc)
 
@@ -1237,7 +1240,7 @@ def _call_llm(
 --- full document ---
 {cleaned_doc}
 --- end document ---"""
-    llm_kwargs = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
     structured_llm = get_llm(llm_id, **llm_kwargs).with_structured_output(DocumentOutline)
     result = structured_llm.invoke([("system", system), ("user", user)])
     if isinstance(result, DocumentOutline):

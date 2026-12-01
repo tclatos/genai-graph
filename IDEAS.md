@@ -1,25 +1,9 @@
-# Ontologies - LinkML
-
-
-Improve linkml.md with more details on the benefit of LinkML.  Mention paper :  Moxon SAT, et al. "LinkML: an open data modeling framework." GigaScience. 2026;15:giaf152. 
-
-
-Write  a detailed design report in genai-graph about our  LinkML metamodels, how the KG is created,  how LinkMLSchemaCompiler and LinkMLGraphFactory works, ... . Also include details about how the The Meet-in-the-Middle ("Diamond") Architecture is actually implemented, and how that could be improved. Don't mention SNCF Mistral projest - be generic?
-
-Also study https://linkml.io/linkml-map/ and see how it could be used / integrated , with the benefits. 
-
+#
 
 Warnings: 
 Error: No overloads for "__call__" match the provided arguments
   Argument types: (str, str, list[str] | None, int, int, str, bool)
 
-
-get_shared_ro_backend  -> in  genai-graph (generic)
-KuzuBackend -> LadybugBackend
-_build_baseline_guidelines -> as rules ?   Nothing to do with Streamlit
-
-rfq_analyst/ui/streamlit/services/pricing_recalc_service.py  => Why in streamlit
-(and services)
 
 
 # Neo4j 

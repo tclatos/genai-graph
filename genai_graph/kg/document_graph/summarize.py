@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import re
 import time
+from typing import Any
 
 from genai_tk.utils.tokens import count_tokens
 from loguru import logger
@@ -441,7 +442,7 @@ def _call_llm(
         plans=plans,
         config=config,
     )
-    llm_kwargs = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
     structured_llm = get_llm(llm_id, **llm_kwargs).with_structured_output(DocumentIndex)
     result = structured_llm.invoke([("system", system), ("user", user)])
     assert isinstance(result, DocumentIndex)
@@ -539,7 +540,7 @@ def summarize_document(
         result.warnings.append(f"No describable sections in: {document_id}")
         return result
 
-    if not force and doc.get("description") and all(r.get("description") for r in toc_rows if int(r["level"]) > 0):  # type: ignore[union-attr]
+    if not force and doc.get("description") and all(r.get("description") for r in toc_rows if int(r["level"]) > 0):
         result.already_summarized = True
         return result
 
@@ -547,8 +548,8 @@ def summarize_document(
     logger.info("{}: {} section(s) to describe ({} also get a summary)", doc["filename"], len(plans), needs_summary)
 
     llm_id = _resolve_llm_id(config)
-    section_rows = get_section_content(backend, [r["section_id"] for r in toc_rows])  # type: ignore[arg-type]
-    annotated = _build_annotated_document(section_rows, config)  # type: ignore[arg-type]
+    section_rows = get_section_content(backend, [r["section_id"] for r in toc_rows])
+    annotated = _build_annotated_document(section_rows, config)
     doc_tokens = count_tokens(annotated)
     context_window = _context_window_for(llm_id)
     if context_window and doc_tokens > context_window * config.context_safety_ratio:
@@ -560,7 +561,7 @@ def summarize_document(
         result.warnings.append(msg)
         logger.warning(msg)
 
-    toc_outline = render_toc_outline(toc_rows)  # type: ignore[arg-type]
+    toc_outline = render_toc_outline(toc_rows)
     batches = _plan_batches(plans, config)
 
     if dry_run:

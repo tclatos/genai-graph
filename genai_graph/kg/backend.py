@@ -53,6 +53,15 @@ class QueryExecutor(ABC):
 class KgBackend(QueryExecutor, ABC):
     """Abstract base class for KG database backends."""
 
+    # Per-instance introspection caches used by
+    # genai_graph.kg.query.document_graph_tools. Kept on backend instances so
+    # distinct connections never share stale schemas (see the "Per-backend
+    # introspection caches" note in that module); declared here so the tools
+    # can set them on any backend instance.
+    _docgraph_acl_warned: bool = False
+    _docgraph_col_cache: dict[str, set[str]] | None = None
+    _docgraph_rel_cache: set[str] | None = None
+
     @abstractmethod
     def connect(self, connection_string: str) -> None:
         """Connect to the graph database.

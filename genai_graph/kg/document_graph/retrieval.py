@@ -148,7 +148,7 @@ def ensure_section_fts_index(
     backend: KgBackend,
     index_name: str = _DEFAULT_FTS_INDEX,
     *,
-    languages: Sequence[str] | None = None,
+    languages: Sequence[str | None] | None = None,
     stemmer: str | None = None,
 ) -> str | None:
     """Create the native FTS index over the available MarkdownSection text fields.

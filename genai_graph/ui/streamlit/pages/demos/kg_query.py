@@ -173,6 +173,7 @@ def main() -> None:
                     st.error(error)
                 else:
                     sss.query_result = df
+                    assert df is not None
                     st.success(f"✅ Query executed successfully! {len(df)} rows returned.")
 
     with tab2:
@@ -183,7 +184,7 @@ def main() -> None:
 
         try:
             registry = GraphRegistry()
-            available_subgraphs = registry.listsubgraphs()
+            available_subgraphs = registry.list_graphs()
         except Exception:
             available_subgraphs = []
 
@@ -230,6 +231,7 @@ def main() -> None:
                     st.error(error)
                 else:
                     sss.query_result = df
+                    assert df is not None
                     st.success(f"✅ Query executed! {len(df)} rows returned.")
 
         if generate_btn and nl_query:
@@ -259,6 +261,7 @@ def main() -> None:
                                 st.error(error)
                             else:
                                 sss.query_result = df
+                                assert df is not None
                                 st.success(f"✅ Query executed! {len(df)} rows returned.")
 
                     except Exception as e:

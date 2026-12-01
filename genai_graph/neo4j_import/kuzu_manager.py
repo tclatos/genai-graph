@@ -15,4 +15,3 @@ __all__ = [
     "import_neo4j_to_kuzu",
     "import_neo4j_to_ladybug",
 ]
-

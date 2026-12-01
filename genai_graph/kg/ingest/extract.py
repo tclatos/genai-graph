@@ -7,7 +7,7 @@ and creating the graph schema and nodes/relationships in the database.
 import contextlib
 import json
 from datetime import UTC, datetime
-from typing import Any, NamedTuple, Union
+from typing import Any, NamedTuple, Union, cast
 
 from genai_tk.config_mgmt.config_mngr import global_config
 from genai_tk.core.factories.embeddings_factory import EmbeddingsFactory
@@ -100,7 +100,18 @@ def _get_ladybug_type(annotation: Any) -> str:
 
     if isinstance(annotation, str):
         upper = annotation.strip().upper()
-        if upper in {"STRING", "INT64", "INT32", "INT16", "DOUBLE", "FLOAT", "BOOL", "STRING[]", "FLOAT[]", "INT64[]"} or upper.startswith(("FLOAT[", "STRUCT(", "MAP(")):
+        if upper in {
+            "STRING",
+            "INT64",
+            "INT32",
+            "INT16",
+            "DOUBLE",
+            "FLOAT",
+            "BOOL",
+            "STRING[]",
+            "FLOAT[]",
+            "INT64[]",
+        } or upper.startswith(("FLOAT[", "STRUCT(", "MAP(")):
             return annotation.strip()
         return "STRING"
 
@@ -204,7 +215,7 @@ def _normalize_embedded_dict(data: dict[str, Any], model_class: type[BaseModel])
     if not hasattr(model_class, "model_fields"):
         return data
 
-    normalized = {}
+    normalized: dict[str, Any] = {}
 
     # Ensure ALL fields from the model are present in the output
     # This is critical for Ladybug's STRUCT type which requires complete structs
@@ -752,8 +763,9 @@ def extract_graph_data(
     """
     nodes_data = NodeDataCollection()
     relationships: list[RelationshipRecord] = []
-    node_registry: dict[str, set[str]] = {}  # For deduplication: node_type -> set of dedup values
-    id_registry: dict[str, dict[str, str]] = {}  # For relationships: node_type -> {dedup_value: _id}
+    # Registries may hold None keys/values when a node has no primary key value.
+    node_registry: dict[str, set[str | None]] = {}  # For deduplication: node_type -> set of dedup values
+    id_registry: dict[str, dict[str | None, str | None]] = {}  # For relationships: node_type -> {dedup_value: _id}
 
     # Field paths are already set as _field_path in create_graph
 
@@ -770,7 +782,7 @@ def extract_graph_data(
         node_type = node_info.label
 
         # Process ALL field paths for this node type, not just the first one
-        field_paths_to_process = node_info.field_paths or [None]
+        field_paths_to_process = cast("list[str | None]", node_info.field_paths or [None])
 
         # Skip nodes that have no paths in the root model and are not the root
         # model itself.  Such nodes (e.g. Document) are created by dedicated
@@ -929,7 +941,7 @@ def extract_graph_data(
             from_key_from = from_node_info.key_from
             if from_key_from == "AUTO_ID" or callable(from_key_from):
                 # Use name field for lookup (must match what was stored in id_registry)
-                from_lookup_key = from_node_info.get_name_value(from_dict, from_type)
+                from_lookup_key: str | None = from_node_info.get_name_value(from_dict, from_type)
             else:
                 # Use the primary key field value
                 from_lookup_key = from_dict.get(from_key_from)
@@ -950,7 +962,7 @@ def extract_graph_data(
                 to_key_from = to_node_info.key_from
                 if to_key_from == "AUTO_ID" or callable(to_key_from):
                     # Use name field for lookup (must match what was stored in id_registry)
-                    to_lookup_key = to_node_info.get_name_value(to_dict, to_type)
+                    to_lookup_key: str | None = to_node_info.get_name_value(to_dict, to_type)
                 else:
                     # Use the primary key field value
                     to_lookup_key = to_dict.get(to_key_from)
@@ -1373,12 +1385,14 @@ def create_graph(
                 for part in parts[:-1]:
                     if hasattr(current_model, "model_fields") and part in current_model.model_fields:
                         field_info = current_model.model_fields[part]
-                        if hasattr(field_info.annotation, "__origin__"):
-                            current_model = field_info.annotation.__args__[0]
+                        ann = field_info.annotation
+                        if ann is not None and hasattr(ann, "__origin__"):
+                            current_model = ann.__args__[0]
                 # Check final field
                 if hasattr(current_model, "model_fields") and parts[-1] in current_model.model_fields:
                     field_info = current_model.model_fields[parts[-1]]
-                    if hasattr(field_info.annotation, "__origin__") and field_info.annotation.__origin__ is list:
+                    ann = field_info.annotation
+                    if ann is not None and hasattr(ann, "__origin__") and ann.__origin__ is list:
                         is_list = True
             except Exception:
                 pass

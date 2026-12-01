@@ -97,6 +97,7 @@ dev = [
     "grandalf>=0.8",     # Graph layout algorithms
     "pytest-cov>=7.1.0",
     "pytest-beartype>=0.2.0", # Runtime type checking for pytest
+    "ty>=1.0.0",
 ]
 
 # git-only genai-tk reference for this repo's own `uv sync`
@@ -217,6 +218,15 @@ ignore-overlong-task-comments = true
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
+
+[tool.ty]
+# Type checker: run with `just ty` (or `uv run ty check`).
+# Generated BAML client code is not hand-written; do not type-check it.
+[tool.ty.src]
+exclude = ["genai_graph/baml_client"]
+
+[tool.ty.environment]
+python-version = "3.12"
 
 [tool.pyright]
 pythonVersion = "3.12"

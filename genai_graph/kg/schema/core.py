@@ -16,7 +16,7 @@ import types
 import unicodedata
 import uuid
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from enum import Enum
 from typing import (
     TYPE_CHECKING,
@@ -149,7 +149,7 @@ class GraphNode(BaseModel):
     name_from: str | Callable[[dict[str, Any], str], str]
     key_from: str | Callable[[dict[str, Any], str], str] = "AUTO_ID"
     description: str = ""
-    index_fields: list[str | tuple[str, str]] = []
+    index_fields: Sequence[str | tuple[str, str]] = []
     table_name: str | None = None
     """Explicit database table name for this node.
 
@@ -529,10 +529,10 @@ class GraphSchema(BaseModel):
                             "annotation": annotation,
                         }
                 # Handle ForwardRef annotations
-                elif hasattr(annotation, "__forward_arg__"):
+                elif annotation is not None and hasattr(annotation, "__forward_arg__"):
                     # Try to resolve ForwardRef to actual class
                     try:
-                        forward_name = annotation.__forward_arg__  # type: ignore
+                        forward_name = annotation.__forward_arg__
                         import sys
 
                         module = sys.modules.get(model_class.__module__)
@@ -570,14 +570,14 @@ class GraphSchema(BaseModel):
                             "annotation": annotation,
                         }
                 # Handle direct Model references
-                elif hasattr(annotation, "model_fields"):
+                elif annotation is not None and hasattr(annotation, "model_fields"):
                     self._model_field_map[model_class][field_name] = {
                         "path": field_path,
                         "type": annotation,
                         "is_list": False,
                         "annotation": annotation,
                     }
-                    explore_model(annotation, field_path)  # type: ignore
+                    explore_model(annotation, field_path)
                 else:
                     # Primitive field
                     self._model_field_map[model_class][field_name] = {
@@ -984,9 +984,7 @@ class GraphSchema(BaseModel):
             name_from = node.name_from if isinstance(node.name_from, str) else "<callable>"
             key_from = node.key_from if isinstance(node.key_from, str) else "<callable>"
             extras = ",".join(sorted(c.__name__ for c in node.extra_classes))
-            idx = ",".join(
-                sorted(fn if isinstance(fn, str) else f"{fn[0]}:{fn[1]}" for fn in node.index_fields)
-            )
+            idx = ",".join(sorted(fn if isinstance(fn, str) else f"{fn[0]}:{fn[1]}" for fn in node.index_fields))
             jf = ",".join(sorted(node.json_fields))
             ec = ",".join(f"{k}:{v}" for k, v in sorted(node.extra_columns.items()))
             parts.append(
@@ -1058,10 +1056,12 @@ class GraphSchema(BaseModel):
 
                     # Extract indexed fields
                     for field_name in node_config.index_fields:
-                        if not hasattr(item, field_name):
+                        # Tuples are (field_name, model_override) specs; use the field name.
+                        name = field_name[0] if isinstance(field_name, tuple) else field_name
+                        if not hasattr(item, name):
                             continue
 
-                        field_value = getattr(item, field_name)
+                        field_value = getattr(item, name)
                         if field_value is None:
                             continue
 
@@ -1069,7 +1069,8 @@ class GraphSchema(BaseModel):
                         content = str(field_value)
 
                         # Get primary key for metadata
-                        primary_key = getattr(item, node_config.key, "unknown")
+                        key_cfg = node_config.key_from
+                        primary_key = getattr(item, key_cfg, "unknown") if isinstance(key_cfg, str) else "unknown"
 
                         # Create document
                         doc = Document(

@@ -80,7 +80,7 @@ class BenchRunRecord(BaseModel):
 
     def to_legacy_dict(self) -> dict[str, Any]:
         """Output legacy JSONL dictionary preserving both financebench and officeqa keys."""
-        d = {
+        d: dict[str, Any] = {
             "financebench_id": self.id,
             "officeqa_id": self.id,
             "question_id": self.id,

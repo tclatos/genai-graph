@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import zipfile
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from loguru import logger
 from pydantic import BaseModel
@@ -36,7 +36,7 @@ class ResolvedFile(BaseModel):
 class SourceFolder:
     """Resolves a directory, single file, or ``.zip`` source into a Folder node + its files."""
 
-    def __init__(self, *, uri: str, kind: str, name: str, base_path: Path) -> None:
+    def __init__(self, *, uri: str, kind: Literal["directory", "zip", "file", "sharepoint"], name: str, base_path: Path) -> None:
         self.uri = uri
         self.kind = kind
         self.name = name
@@ -162,7 +162,7 @@ class FolderTree:
         from genai_graph.kg.ids import make_id
 
         is_markdown_tree = bool(files) and all(rf.abs_path.suffix.lower() == ".md" for rf in files)
-        folder_kind = "mdfold" if is_markdown_tree else "srcfold"
+        folder_kind: Literal["mdfold", "srcfold"] = "mdfold" if is_markdown_tree else "srcfold"
 
         root: dict[str, Any] = {"files": [], "dirs": {}}
         for rf in files:

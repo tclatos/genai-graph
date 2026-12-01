@@ -49,7 +49,9 @@ def multilingual_corpus(tmp_path: Path) -> Path:
 
 @pytest.mark.integration
 class TestDocumentLanguageAndFts:
-    def test_language_detection_and_fts_stopwords(self, graph_backend: LadybugBackend, multilingual_corpus: Path) -> None:
+    def test_language_detection_and_fts_stopwords(
+        self, graph_backend: LadybugBackend, multilingual_corpus: Path
+    ) -> None:
         factory = DocumentGraphFactory(sources=[str(multilingual_corpus)])
         cfg = RetrievalConfig(fts=True)
 

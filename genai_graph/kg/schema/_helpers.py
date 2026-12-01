@@ -62,7 +62,7 @@ def _get_relation_properties(node_class: Any, baml_docs: dict[str, Any]) -> list
 
     Returns list of ``(display_name, humanized_type, description)`` tuples.
     """
-    properties = []
+    properties: list[tuple[str, str, str]] = []
     if not hasattr(node_class, "model_fields"):
         return properties
     for field_name, field_info in node_class.model_fields.items():
@@ -83,12 +83,12 @@ def _get_relation_properties(node_class: Any, baml_docs: dict[str, Any]) -> list
 # ---------------------------------------------------------------------------
 
 
-def _collect_used_enums(schema: Any) -> set[type]:
+def _collect_used_enums(schema: Any) -> set[type[Enum]]:
     """Collect all Enum types referenced by node classes in *schema*."""
     import types
     import typing
 
-    used_enums: set[type] = set()
+    used_enums: set[type[Enum]] = set()
 
     def _from_annotation(annotation: Any) -> None:
         if annotation is None or annotation is type(None):

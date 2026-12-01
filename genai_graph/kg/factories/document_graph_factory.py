@@ -263,14 +263,15 @@ class DocumentGraphFactory(KgFactory):
         from genai_tk.utils.hashing import buffer_digest
 
         files = self._get_files()
-        if self.outline_config is None or not files:
+        outline_config = self.outline_config
+        if outline_config is None or not files:
             return OutlineStats()
 
         def _one(path: Path) -> tuple[OutlineResult, list[str]]:
             text = path.read_text(encoding="utf-8", errors="replace")
             text_digest = buffer_digest(text.encode("utf-8"))
             local_warnings: list[str] = []
-            result = extract_outline(text, text_digest, path.name, self.outline_config, warnings=local_warnings)
+            result = extract_outline(text, text_digest, path.name, outline_config, warnings=local_warnings)
             return result, local_warnings
 
         if workers <= 1:

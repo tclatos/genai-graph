@@ -39,10 +39,10 @@ if TYPE_CHECKING:
 
 
 def _build_node_arrow_schema(
-    node_class: type,
+    node_class: type[BaseModel],
     primary_key_field: str = "id",
     excluded_fields: set[str] | None = None,
-    embedded_struct_classes: list[type] | None = None,
+    embedded_struct_classes: list[type[BaseModel]] | None = None,
     embedding_field_dimensions: dict[str, int] | None = None,
     json_fields: set[str] | None = None,
     extra_columns: dict[str, str] | None = None,
@@ -73,7 +73,7 @@ def _build_node_arrow_schema(
     excluded = excluded_fields or set()
     json_set = json_fields or set()
     extra_cols = extra_columns or {}
-    struct_map: dict[str, type] = {
+    struct_map: dict[str, type[BaseModel]] = {
         field_name: emb_cls
         for emb_cls in (embedded_struct_classes or [])
         if (field_name := find_embedded_field_for_class(node_class, emb_cls))
@@ -557,7 +557,7 @@ def _prepare_node_arrow_table(
 
     schema = config.arrow_schema
 
-    def _arrow_null_for(arrow_type: pa.DataType) -> Any:
+    def _arrow_null_for(arrow_type: pa.DataType) -> float | list[Any] | None:
         """Return the appropriate Python null value for an Arrow type."""
         if pa.types.is_floating(arrow_type) or pa.types.is_integer(arrow_type):
             return float("nan")
@@ -1035,9 +1035,7 @@ def merge_relationships_batch(
             rel_col_types_cache[rel_name] = _introspect_rel_column_types(conn, rel_name)
         db_col_types = rel_col_types_cache[rel_name]
 
-        property_cols = (
-            {c for c in non_empty_prop_cols if c in db_col_types} if db_col_types else non_empty_prop_cols
-        )
+        property_cols = {c for c in non_empty_prop_cols if c in db_col_types} if db_col_types else non_empty_prop_cols
 
         prop_cols_list = sorted(property_cols)
         prop_arrow_types: dict[str, pa.DataType] = {

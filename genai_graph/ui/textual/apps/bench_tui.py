@@ -466,7 +466,9 @@ class BenchViewerApp(App):
         Binding("r", "refresh_data", "Reload Data", show=True),
     ]
 
-    def action_quit(self) -> None:
+    def action_quit(self) -> None:  # type: ignore[override]
+        # Sync: also called directly from `on_input_submitted`; Textual awaits async actions
+        # from bindings, but a direct call here would silently create an unawaited coroutine.
         """Quit one level at a time: dismiss modal if open, otherwise exit app."""
         if len(self.screen_stack) > 1:
             self.pop_screen()

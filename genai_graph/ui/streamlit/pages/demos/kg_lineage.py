@@ -104,7 +104,7 @@ def _select_configuration() -> None:
         # Get available chunkers from config
         try:
             cfg = global_config()
-            chunker_names = list(cfg.get_dict("chunkers", {}).keys())
+            chunker_names = list(cfg.get_dict("chunkers", []).keys())
             chunker_options = ["auto", *chunker_names]
         except Exception:
             chunker_options = ["auto", "markdown", "recursive"]

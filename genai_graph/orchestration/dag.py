@@ -7,6 +7,8 @@ topologically sorted execution plan, replacing the recursive
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from pydantic import BaseModel, Field
 
 
@@ -55,7 +57,7 @@ def resolve_import_dag(
         cfg = kg_configs.get(name)
         if cfg is None:
             return []
-        d = cfg.model_dump() if hasattr(cfg, "model_dump") else cfg  # type: ignore[assignment]
+        d = cast("dict[str, Any]", cfg.model_dump() if hasattr(cfg, "model_dump") else cfg)
         return d.get("imports", []) or d.get("import", []) or []
 
     def _visit(name: str) -> None:

@@ -553,7 +553,8 @@ def create_document_nodes_task(bundles: list[GraphBundle], backend: KgBackend) -
         pk_field = "id" if (key_from == "AUTO_ID" or callable(key_from)) else key_from
 
         try:
-            file_paths = factory.get_all_file_paths()
+            # Duck-typed: KgFactory does not declare this, but file-backed factories define it.
+            file_paths = factory.get_all_file_paths()  # type: ignore[attr-defined]
         except Exception as exc:
             log.warning("Could not retrieve file paths from %s: %s", getattr(factory, "name", "?"), exc)
             continue

@@ -33,7 +33,7 @@ from genai_graph.kg.backend import LadybugBackend
 console = Console()
 
 
-def _connect_display(db_path: str) -> Any:
+def _connect_display(db_path: str) -> LadybugBackend:
     """Connect to a DocGraph database for a display-only command.
 
     Opens read-only whenever the file exists (no WAL, no checkpointing, safe
@@ -821,11 +821,10 @@ class DocGraphCommands(CliTopCommand):
                     console.print(
                         "[yellow]⚠ Vector index ('chunk_embedding_index') not found in database. Search may return no results.[/yellow]"
                     )
-            elif mode_norm in ("bm25", "fts"):
-                if not available["fts"]:
-                    console.print(
-                        "[yellow]⚠ BM25 FTS index ('section_fts') not found in database; falling back to native Cypher search.[/yellow]"
-                    )
+            elif mode_norm in ("bm25", "fts") and not available["fts"]:
+                console.print(
+                    "[yellow]⚠ BM25 FTS index ('section_fts') not found in database; falling back to native Cypher search.[/yellow]"
+                )
 
             rows = search_sections(
                 backend,

@@ -402,7 +402,7 @@ async def process_user_input(user_input: str, chat_container: Any) -> None:
             renderer = StreamingTraceRenderer(status)
             sss.trace_middleware.set_callback(renderer.on_event)
 
-            response_content = ""
+            response_content: str | list[str | dict[Any, Any]] = ""
             final_response = None
 
             try:

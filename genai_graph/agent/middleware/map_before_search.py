@@ -20,7 +20,7 @@ Example YAML config::
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
@@ -38,7 +38,7 @@ _NUDGE = (
 )
 
 
-def _count_search_streak(messages: list[BaseMessage]) -> int:
+def _count_search_streak(messages: Sequence[BaseMessage]) -> int:
     """Count trailing ``search_sections`` calls with no orienting tool between them."""
     streak = 0
     for msg in reversed(messages):

@@ -288,10 +288,10 @@ def build_document_graph(
     finally:
         backend.close()
 
-    stats = result.model_dump()
-    stats["db_path"] = str(db_p)
-    stats["files_degraded"] = files_degraded
-    stats["timings"] = timings
-    stats["warnings"] = [*outline_warnings, *result.warnings]
-    logger.success("Document Graph build complete: {}", stats)
-    return stats
+    ingest_stats = result.model_dump()
+    ingest_stats["db_path"] = str(db_p)
+    ingest_stats["files_degraded"] = files_degraded
+    ingest_stats["timings"] = timings
+    ingest_stats["warnings"] = [*outline_warnings, *result.warnings]
+    logger.success("Document Graph build complete: {}", ingest_stats)
+    return ingest_stats

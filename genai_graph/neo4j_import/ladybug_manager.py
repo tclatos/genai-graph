@@ -7,13 +7,21 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import ladybug
+from ladybug import QueryResult
 from loguru import logger
 from pydantic import BaseModel, Field
 
 from genai_graph.neo4j_import.schema_analyzer import SchemaAnalyzer
+
+
+def _single_result(result: QueryResult | list[QueryResult]) -> QueryResult:
+    """Return the sole result of a single-statement query execution."""
+    if isinstance(result, list):
+        raise TypeError(f"Expected a single query result, got {len(result)} results")
+    return result
 
 
 class ImportStats(BaseModel):
@@ -147,9 +155,10 @@ class LadybugImporter:
                     self.conn.execute(stmt)
 
                     # Count imported rows
-                    count_result = self.conn.execute(f"MATCH (n:{table_name}) RETURN count(n)")
+                    count_result = _single_result(self.conn.execute(f"MATCH (n:{table_name}) RETURN count(n)"))
                     while count_result.has_next():
-                        row = count_result.get_next()
+                        # Rows are positional lists here (rows_as_dict() is never used).
+                        row = cast("list[Any]", count_result.get_next())
                         stats.nodes_imported += row[0]
 
                 except Exception as e:
@@ -172,9 +181,10 @@ class LadybugImporter:
                     self.conn.execute(stmt)
 
                     # Count imported relationships
-                    count_result = self.conn.execute(f"MATCH ()-[r:{file_stem}]->() RETURN count(r)")
+                    count_result = _single_result(self.conn.execute(f"MATCH ()-[r:{file_stem}]->() RETURN count(r)"))
                     while count_result.has_next():
-                        row = count_result.get_next()
+                        # Rows are positional lists here (rows_as_dict() is never used).
+                        row = cast("list[Any]", count_result.get_next())
                         stats.relationships_imported += row[0]
 
                 except Exception as e:
@@ -198,12 +208,13 @@ class LadybugImporter:
         if not self.conn:
             raise RuntimeError("Database not open. Call create_database() first.")
 
-        result = self.conn.execute(query)
+        result = _single_result(self.conn.execute(query))
         columns = result.get_column_names()
         rows = []
 
         while result.has_next():
-            row = result.get_next()
+            # Rows are positional lists here (rows_as_dict() is never used).
+            row = cast("list[Any]", result.get_next())
             rows.append(dict(zip(columns, row, strict=False)))
 
         return rows
@@ -217,7 +228,7 @@ class LadybugImporter:
         if not self.conn:
             raise RuntimeError("Database not open. Call create_database() first.")
 
-        stats = {
+        stats: dict[str, Any] = {
             "node_tables": {},
             "rel_tables": {},
             "total_nodes": 0,
@@ -226,24 +237,25 @@ class LadybugImporter:
 
         # Get node table info
         try:
-            result = self.conn.execute("CALL show_tables() RETURN *;")
+            result = _single_result(self.conn.execute("CALL show_tables() RETURN *;"))
             while result.has_next():
-                row = result.get_next()
+                # Rows are positional lists here (rows_as_dict() is never used).
+                row = cast("list[Any]", result.get_next())
                 # Columns: id, name, type, database name, comment
                 table_name = row[1]
                 table_type = row[2]
 
                 if table_type == "NODE":
-                    count_result = self.conn.execute(f"MATCH (n:{table_name}) RETURN count(n)")
+                    count_result = _single_result(self.conn.execute(f"MATCH (n:{table_name}) RETURN count(n)"))
                     while count_result.has_next():
-                        count = count_result.get_next()[0]
+                        count = cast("list[Any]", count_result.get_next())[0]
                         stats["node_tables"][table_name] = count
                         stats["total_nodes"] += count
 
                 elif table_type == "REL":
-                    count_result = self.conn.execute(f"MATCH ()-[r:{table_name}]->() RETURN count(r)")
+                    count_result = _single_result(self.conn.execute(f"MATCH ()-[r:{table_name}]->() RETURN count(r)"))
                     while count_result.has_next():
-                        count = count_result.get_next()[0]
+                        count = cast("list[Any]", count_result.get_next())[0]
                         stats["rel_tables"][table_name] = count
                         stats["total_relationships"] += count
 

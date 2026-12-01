@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 import yaml
 from loguru import logger
@@ -80,7 +80,9 @@ class YamlAccessControlProvider(BaseAccessControlProvider):
             if fnmatch.fnmatch(norm_path, pattern) or fnmatch.fnmatch(Path(norm_path).name, pattern):
                 return AccessControlResult(
                     allowed_principals=list(rule.allowed_principals),
-                    inheritance=rule.inheritance,  # type: ignore[arg-type]
+                    inheritance=cast(
+                        "Literal['inherit', 'override', 'union', 'intersection', 'none']", rule.inheritance
+                    ),
                     metadata={"matched_pattern": rule.path},
                 )
             # Handle directory wildcard matching like 'finance/**'
@@ -89,7 +91,9 @@ class YamlAccessControlProvider(BaseAccessControlProvider):
                 if norm_path == prefix or norm_path.startswith(f"{prefix}/"):
                     return AccessControlResult(
                         allowed_principals=list(rule.allowed_principals),
-                        inheritance=rule.inheritance,  # type: ignore[arg-type]
+                        inheritance=cast(
+                            "Literal['inherit', 'override', 'union', 'intersection', 'none']", rule.inheritance
+                        ),
                         metadata={"matched_pattern": rule.path},
                     )
         return AccessControlResult(

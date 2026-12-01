@@ -109,7 +109,7 @@ class TestDataLoading:
         factory = ReviewFactory(data_root=str(json_root))
         r1 = json_root / "Review" / "r1.json"
         review = factory.get_struct_data_by_key(str(r1))
-        assert review is not None
+        assert isinstance(review, Review)
         assert review.title == "First"
         assert review.score == 0.5
 

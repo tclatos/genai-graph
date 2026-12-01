@@ -95,7 +95,9 @@ def render_kg_config_selector(
     if selected != current:
         sss.kg_config_selected = selected
         global_config().set("kg_config", selected)
-        get_kg_manager.invalidate()  # pyright: ignore[reportFunctionMemberAccess]
+        # The `once` singleton decorator attaches invalidate() at runtime; its type
+        # does not carry it (genai-tk source).
+        get_kg_manager.invalidate()  # pyright: ignore[reportFunctionMemberAccess]  # ty: ignore[missing-attribute]
         if on_change is not None:
             on_change()
         st.rerun()

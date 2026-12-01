@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from genai_tk.config_mgmt.config_mngr import global_config
 from genai_tk.config_mgmt.config_model import MODEL_META_KEYS, ConfigModel, strip_model_meta
@@ -136,7 +136,10 @@ class KgManager(BaseModel):
             _merged = OmegaConf.merge(cfg.root, cfg.selected or {})
             _kg_node = OmegaConf.select(_merged, "kg_configs", default=None)
             raw_configs: dict[str, Any] = (
-                OmegaConf.to_container(_kg_node, resolve=False, throw_on_missing=False)  # type: ignore[assignment]
+                cast(
+                    "dict[str, Any]",
+                    OmegaConf.to_container(_kg_node, resolve=False, throw_on_missing=False),
+                )
                 if _kg_node is not None
                 else {}
             )
@@ -579,4 +582,6 @@ def reset_kg_manager() -> None:
 
     Call this when configuration changes and a fresh instance is needed.
     """
-    get_kg_manager.clear()  # type: ignore[attr-defined]
+    # The `once` singleton decorator returns the wrapped callable but its type
+    # does not carry the cache-clear helper it attaches at runtime (genai-tk source).
+    get_kg_manager.clear()  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]

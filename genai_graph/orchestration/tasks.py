@@ -374,7 +374,7 @@ def import_kg_task(import_name: str, backend: KgBackend, force_rebuild: bool = F
         logger_pf.info(msg)
 
     if need_rebuild:
-        from genai_tk.workflow.prefect.run import ephemeral_prefect_settings
+        from genai_tk.workflow.prefect.run import ephemeral_prefect_settings  # ty: ignore[import-not-found]  # module absent from installed genai_tk; guarded by caller
 
         from genai_graph.orchestration.flows import create_kg_flow
 
@@ -554,7 +554,7 @@ def create_document_nodes_task(bundles: list[GraphBundle], backend: KgBackend) -
 
         try:
             # Duck-typed: KgFactory does not declare this, but file-backed factories define it.
-            file_paths = factory.get_all_file_paths()  # type: ignore[attr-defined]
+            file_paths = factory.get_all_file_paths()  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
         except Exception as exc:
             log.warning("Could not retrieve file paths from %s: %s", getattr(factory, "name", "?"), exc)
             continue

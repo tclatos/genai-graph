@@ -7,6 +7,8 @@ is built, and relationships are verified with real Cypher queries.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pytest
 from pydantic import BaseModel
 
@@ -48,14 +50,16 @@ class TechComponentMatcher(SimilarityFactory):
         return GraphSchema(root_model_class=None, nodes=[technique, component], relations=[relation])
 
 
-def _make_matcher(threshold: float = 0.8, top_k: int = 5, iterate_over: str = "from") -> TechComponentMatcher:
+def _make_matcher(
+    threshold: float = 0.8, top_k: int = 5, iterate_over: Literal["from", "to"] = "from"
+) -> TechComponentMatcher:
     return TechComponentMatcher(
         similarities=[
             SimilaritySpec(
                 relationship="SIMILAR_TO",
                 from_node="Technique.architecture",
                 to_node="Component.description",
-                iterate_over=iterate_over,  # type: ignore[arg-type]
+                iterate_over=iterate_over,
                 threshold=threshold,
                 top_k=top_k,
             )
@@ -105,7 +109,7 @@ def _relationship_scores(backend: LadybugBackend) -> list[tuple[str, str, float]
         "MATCH (t:Technique)-[r:SIMILAR_TO]->(c:Component) RETURN t.id AS src, c.code AS dst, r.similarity_score AS score",
         union=False,
     )
-    return [(row.src, row.dst, row.score) for row in df.itertuples()]
+    return [(str(src), str(dst), float(score)) for src, dst, score in df.itertuples(index=False, name=None)]
 
 
 @pytest.fixture

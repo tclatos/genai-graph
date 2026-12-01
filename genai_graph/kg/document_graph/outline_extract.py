@@ -620,7 +620,9 @@ def _call_toc_preamble_llm(
 ) -> DocumentTocPreamble:
     """Extract table of contents and document overview from preamble text."""
     try:
-        from genai_tk.extra.structured.baml_util import create_baml_options
+        from genai_tk.extra.structured.baml_util import (  # ty: ignore[import-not-found]  # optional BAML extra; LangChain fallback below
+            create_baml_options,
+        )
 
         from genai_graph.baml_client import b
 
@@ -884,7 +886,9 @@ def _call_branch_llm(
     """One branch-enrichment LLM call: BAML first (robust JSON parsing), LangChain fallback."""
     headings_block = _render_headings_block(branch_headings)
     try:
-        from genai_tk.extra.structured.baml_util import create_baml_options
+        from genai_tk.extra.structured.baml_util import (  # ty: ignore[import-not-found]  # optional BAML extra; LangChain fallback below
+            create_baml_options,
+        )
 
         from genai_graph.baml_client import b
 
@@ -974,7 +978,9 @@ def _synthesize_document_summary(
     top_level_desc = "\n".join(f"- {e.title}: {e.description}" for e in section_entries[:15] if e.description)
     preamble_excerpt = preamble_text[:1500]
     try:
-        from genai_tk.extra.structured.baml_util import create_baml_options
+        from genai_tk.extra.structured.baml_util import (  # ty: ignore[import-not-found]  # optional BAML extra; LangChain fallback below
+            create_baml_options,
+        )
 
         from genai_graph.baml_client import b
 
@@ -1216,7 +1222,9 @@ def _call_llm(
     headings_block = _render_headings_block(target_headings)
     cleaned_doc = _clean_markdown_for_prompt(raw)
     try:
-        from genai_tk.extra.structured.baml_util import create_baml_options
+        from genai_tk.extra.structured.baml_util import (  # ty: ignore[import-not-found]  # optional BAML extra; LangChain fallback below
+            create_baml_options,
+        )
 
         from genai_graph.baml_client import b
 

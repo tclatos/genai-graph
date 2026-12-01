@@ -205,7 +205,7 @@ def markdownize_target(
     if source_path.suffix.lower() == ".json":
         # Check if project provides a custom JSON-to-Markdown transformer (e.g. OfficeQA Pro V2)
         try:
-            from officeqa.json_transformer import parse_json_document_to_markdown
+            from officeqa.json_transformer import parse_json_document_to_markdown  # ty: ignore[import-not-found]  # optional officeqa extra
 
             content = parse_json_document_to_markdown(source_path)
         except ImportError:

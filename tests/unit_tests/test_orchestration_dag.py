@@ -364,7 +364,8 @@ class TestKgFactoryConfigFingerprint:
             name: str
 
         class FakeFactory(KgFactory):
-            TOP_CLASS: ClassVar[type[PydanticBaseModel] | None] = Dummy
+            # ClassVar on purpose: keeps TOP_CLASS out of the pydantic field set.
+            TOP_CLASS: ClassVar[type[PydanticBaseModel] | None] = Dummy  # ty: ignore[incompatible-attribute-override]
             data_root: str = "/tmp/data"
             include: list[str] = ["*.json"]
 

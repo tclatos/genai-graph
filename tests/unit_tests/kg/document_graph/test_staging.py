@@ -22,8 +22,6 @@ def test_stage_and_ingest_document_graph_parquet(tmp_path: Path) -> None:
     folder = Folder(
         folder_id="root_folder",
         name="root",
-        path=str(tmp_path),
-        relative_path="",
         uri=str(tmp_path),
     )
     doc = Document(

@@ -6,6 +6,8 @@ database is covered in ``tests/integration_tests/test_similarity_flow.py``.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pytest
 from pydantic import BaseModel
 
@@ -41,14 +43,16 @@ class _TestMatcher(SimilarityFactory):
         return GraphSchema(root_model_class=None, nodes=[node_b, node_a], relations=[relation])
 
 
-def _make_matcher(threshold: float = 0.8, top_k: int = 5, iterate_over: str = "from") -> _TestMatcher:
+def _make_matcher(
+    threshold: float = 0.8, top_k: int = 5, iterate_over: Literal["from", "to"] = "from"
+) -> _TestMatcher:
     return _TestMatcher(
         similarities=[
             SimilaritySpec(
                 relationship="SIMILAR_TO",
                 from_node="NodeB.architecture",
                 to_node="NodeA.description",
-                iterate_over=iterate_over,  # type: ignore[arg-type]
+                iterate_over=iterate_over,
                 threshold=threshold,
                 top_k=top_k,
             )

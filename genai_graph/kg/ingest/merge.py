@@ -14,7 +14,7 @@ import json
 import re
 from datetime import UTC, datetime
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pyarrow as pa
 from loguru import logger
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 
 def _build_node_arrow_schema(
-    node_class: type[BaseModel],
+    node_class: type,
     primary_key_field: str = "id",
     excluded_fields: set[str] | None = None,
     embedded_struct_classes: list[type[BaseModel]] | None = None,
@@ -987,7 +987,9 @@ def merge_relationships_batch(
         rel_groups[group_key].append(rel_data)
 
     # Get the database connection
-    ladybug_conn = conn.conn if hasattr(conn, "conn") else conn  # type: ignore[union-attr]
+    # Raw Ladybug connection when the backend exposes one, else the backend itself
+    # (both expose ``execute``).
+    ladybug_conn = conn.conn if hasattr(conn, "conn") else conn
     rel_col_types_cache: dict[str, dict[str, str]] = {}
 
     total_created = 0
@@ -1013,6 +1015,7 @@ def merge_relationships_batch(
             if row is None:
                 row = {"from_id": f_str, "to_id": t_str}
                 dedup_map[pair_key] = row
+            row = cast("dict[str, Any]", row)
             for k, v in rel_data.items():
                 if k not in ("from_id", "to_id", "from_key_field", "to_key_field"):
                     property_cols.add(k)

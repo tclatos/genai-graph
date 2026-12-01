@@ -7,7 +7,8 @@ topologically sorted execution plan, replacing the recursive
 
 from __future__ import annotations
 
-from typing import Any, cast
+from collections.abc import Mapping
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -34,7 +35,7 @@ class ImportDag(BaseModel):
 
 def resolve_import_dag(
     root_config: str,
-    kg_configs: dict[str, object],
+    kg_configs: Mapping[str, Any],
 ) -> ImportDag:
     """Resolve the full import tree into a flat, topologically sorted DAG.
 
@@ -57,7 +58,8 @@ def resolve_import_dag(
         cfg = kg_configs.get(name)
         if cfg is None:
             return []
-        d = cast("dict[str, Any]", cfg.model_dump() if hasattr(cfg, "model_dump") else cfg)
+        # Config values are Pydantic models (``model_dump``) or plain dicts.
+        d = cfg.model_dump() if hasattr(cfg, "model_dump") else cfg
         return d.get("imports", []) or d.get("import", []) or []
 
     def _visit(name: str) -> None:

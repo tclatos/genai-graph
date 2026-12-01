@@ -322,6 +322,8 @@ def ingest_document_graph_from_staging(
         dim = resolve_embedding_dimension(retrieval_config.embeddings_id)
         ensure_chunk_embedding_column(backend, dim)
 
+    # Raw Ladybug connection when the backend exposes one, else the backend itself
+    # (both expose ``execute``).
     conn = backend.conn if hasattr(backend, "conn") else backend
 
     # Ingest node tables via LOAD FROM raw_table MERGE

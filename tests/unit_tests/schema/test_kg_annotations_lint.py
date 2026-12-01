@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-pytest.importorskip("linkml")
-from linkml_runtime.utils.schemaview import SchemaView
+pytest.importorskip("linkml")  # guards the import below when linkml is not installed
+from linkml_runtime.utils.schemaview import SchemaView  # ty: ignore[import-not-found]
 
 from genai_graph.kg.schema.kg_annotations_lint import (
     KG_ANNOTATIONS_SCHEMA_PATH,

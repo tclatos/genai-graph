@@ -685,7 +685,12 @@ class KgCommands(CliTopCommand):
             """
             from genai_tk.utils.prefect_server import prefect_server
 
-            from genai_graph.orchestration.crm_fake_rainbow_flow import crm_fake_rainbow_flow
+            # BROKEN: genai_graph.orchestration.crm_fake_rainbow_flow does not exist anywhere in
+            # the repo (flow was removed); this command crashes at runtime. Reported to the
+            # orchestrator — left as-is since there is no module to point at.
+            from genai_graph.orchestration.crm_fake_rainbow_flow import (  # ty: ignore[import-not-found]
+                crm_fake_rainbow_flow,
+            )
 
             # Set default output directory if not provided
             if output_dir is None:

@@ -30,7 +30,8 @@ class RecordingManager(ConnectionManager):
     def acquire(self, target: str, **options: object) -> KgBackend:
         backend = FakeBackend(target)
         self._opened.append(backend)
-        return backend
+        # Test fake: duck-types the KgBackend surface the assertions exercise.
+        return backend  # ty: ignore[invalid-explicit-return]
 
     def release(self, target: str) -> None:
         self._opened = [b for b in self._opened if b.target != target]

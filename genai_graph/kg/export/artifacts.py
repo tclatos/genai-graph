@@ -13,7 +13,7 @@ import contextlib
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 import pyarrow as pa
@@ -1042,6 +1042,8 @@ def import_from_parquet(
     collector = get_parquet_collector()
 
     # Get database connection
+    # Raw Ladybug connection when the backend exposes one, else the backend itself
+    # (both expose ``execute``).
     ladybug_conn = backend.conn if hasattr(backend, "conn") else backend
 
     # Get primary key info for each table by querying the database schema
@@ -1318,7 +1320,8 @@ def import_from_parquet(
             # Check if this is a collector-saved parquet with metadata columns
             if "_from_type" in df.columns and "_to_type" in df.columns:
                 # Group by from_type/to_type combination (there should typically be one)
-                for (from_type, to_type), group_df in df.groupby(["_from_type", "_to_type"]):
+                for key, group_df in df.groupby(["_from_type", "_to_type"]):
+                    from_type, to_type = cast("tuple[str, str]", key)
                     from_key = group_df["_from_key_field"].iloc[0] if "_from_key_field" in group_df.columns else "id"
                     to_key = group_df["_to_key_field"].iloc[0] if "_to_key_field" in group_df.columns else "id"
 

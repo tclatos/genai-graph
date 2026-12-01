@@ -7,7 +7,7 @@ Still WIP
 import os
 import sys
 
-import modal
+import modal  # ty: ignore[import-not-found]  # optional Modal extra for this deploy script
 
 # Deployment mode configuration
 # Options: "code", "dockerfile", "aws_image"

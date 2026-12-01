@@ -99,7 +99,8 @@ def _stub_graph(
     monkeypatch.setattr(dn, "get_section_content", _content)
 
 
-DOC_ROWS = [
+# Annotated so per-row keys stay `Any` (row values mix str and None).
+DOC_ROWS: list[dict[str, Any]] = [
     {
         "content_hash": f"doc_{i}",
         "filename": f"bulletin_{1990 + i}",
@@ -526,7 +527,9 @@ def test_single_candidate_level_does_not_flag_low_confidence(monkeypatch: pytest
 
 def test_multi_candidate_level_still_flags_low_confidence(monkeypatch: pytest.MonkeyPatch) -> None:
     """When there is a real choice, a weak top score still flags low confidence."""
-    docs = [{"content_hash": f"doc_{i}", "filename": f"b_{i}", "description": "d", "summary": None} for i in range(3)]
+    docs: list[dict[str, Any]] = [
+        {"content_hash": f"doc_{i}", "filename": f"b_{i}", "description": "d", "summary": None} for i in range(3)
+    ]
     _stub_graph(
         monkeypatch,
         docs=docs,

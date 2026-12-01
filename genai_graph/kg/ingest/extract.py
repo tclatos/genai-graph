@@ -389,6 +389,8 @@ def _ensure_multi_endpoint_rel_table(
         return
 
     missing_pair = False
+    # Raw Ladybug connection when the backend exposes one, else the backend itself
+    # (both expose ``execute``).
     raw_conn = backend.conn if hasattr(backend, "conn") else backend
     for ft, tt in pairs:
         try:
@@ -1387,7 +1389,9 @@ def create_graph(
                         field_info = current_model.model_fields[part]
                         ann = field_info.annotation
                         if ann is not None and hasattr(ann, "__origin__"):
-                            current_model = ann.__args__[0]
+                            args = getattr(ann, "__args__", None)
+                            if args:
+                                current_model = args[0]
                 # Check final field
                 if hasattr(current_model, "model_fields") and parts[-1] in current_model.model_fields:
                     field_info = current_model.model_fields[parts[-1]]

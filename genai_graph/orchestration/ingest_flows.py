@@ -39,7 +39,9 @@ def _json_to_markdown(path: Path) -> str:
     code block titled with the document stem.
     """
     try:
-        from officeqa.json_transformer import parse_json_document_to_markdown
+        from officeqa.json_transformer import (  # ty: ignore[import-not-found]  # optional officeqa extra
+            parse_json_document_to_markdown,
+        )
 
         return parse_json_document_to_markdown(path)
     except ImportError:

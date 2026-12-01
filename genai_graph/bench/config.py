@@ -363,7 +363,7 @@ def configure_bench_monitoring(monitoring: str | list[str] | None, project_name:
         return
     methods = [monitoring] if isinstance(monitoring, str) else list(monitoring)
     try:
-        from genai_tk.core.monitoring import setup_monitoring
+        from genai_tk.core.monitoring import setup_monitoring  # ty: ignore[import-not-found]  # optional monitoring extra, guarded below
 
         setup_monitoring(methods, project_name=project_name)
     except Exception as exc:

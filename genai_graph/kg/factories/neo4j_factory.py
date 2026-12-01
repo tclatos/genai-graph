@@ -581,7 +581,7 @@ class Neo4jImportFactory(Neo4jFactory):
                 # Apply property mapping
                 if prop_mapping:
                     # Only include mapped properties
-                    mapped_props = {}
+                    mapped_props: dict[str, Any] = {}
                     model_fields = getattr(mapping.node_class, "model_fields", {}) if mapping else {}
                     for neo4j_prop, target_prop in prop_mapping.items():
                         if neo4j_prop not in node:

@@ -221,9 +221,10 @@ convention = "google"
 
 [tool.ty]
 # Type checker: run with `just ty` (or `uv run ty check`).
-# Generated BAML client code is not hand-written; do not type-check it.
 [tool.ty.src]
-exclude = ["genai_graph/baml_client"]
+# Generated BAML client code is not hand-written; third-party sources under
+# .venv are attribution noise.
+exclude = ["genai_graph/baml_client", ".venv"]
 
 [tool.ty.environment]
 python-version = "3.12"

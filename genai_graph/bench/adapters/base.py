@@ -123,7 +123,7 @@ def load_hf_dataset_to_pandas(
         logger.info("Loading cached dataset from {}", cache_file)
         return pd.read_parquet(cache_file)
 
-    from datasets import load_dataset
+    from datasets import load_dataset  # ty: ignore[import-not-found]  # optional HuggingFace extra
 
     auth_token = token or os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACEHUB_API_TOKEN")
     logger.info("Downloading dataset {} (split='{}') from Hugging Face", dataset_id, split)

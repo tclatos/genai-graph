@@ -9,6 +9,7 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
+from typing import Any, cast
 
 import ladybug
 import pytest
@@ -40,10 +41,12 @@ def _write_one(backend: LadybugBackend, payload: tuple[int, int]) -> int:
 def _count(db_path: str) -> dict[str, tuple[int, int]]:
     db = ladybug.Database(db_path, read_only=True)
     conn = ladybug.Connection(db)
-    rows = conn.execute("MATCH (p:Probe) RETURN p.id AS id, p.n AS n, p.thread AS t;")
+    result = conn.execute("MATCH (p:Probe) RETURN p.id AS id, p.n AS n, p.thread AS t;")
+    # Single statement → a single QueryResult; rows are positional lists.
+    assert not isinstance(result, list)
     seen: dict[str, tuple[int, int]] = {}
-    while rows.has_next():
-        r = rows.get_next()  # positional: [id, n, thread]
+    while result.has_next():
+        r = cast("list[Any]", result.get_next())  # positional: [id, n, thread]
         seen[r[0]] = (int(r[1]), int(r[2]))
     conn.close()
     db.close()
@@ -115,7 +118,9 @@ def test_workers_actually_run_in_parallel(tmp_path: Path) -> None:
         return t
 
     with SharedLadybugParallel(db_path, max_workers=4) as parallel:
-        times = parallel.map(_hold, range(4))
+        # map() stores per-item Exceptions; this worker body cannot raise once the
+        # barrier is passed, so every slot holds the monotonic timestamp.
+        times = cast("list[float]", parallel.map(_hold, list(range(4))))
 
     # All four workers were alive at the same instant (barrier released), and
     # they completed within a tight window — not spread over 4x the hold time.

@@ -17,7 +17,7 @@ class TestBuildModelFieldMap:
         # _model_field_map is populated by the @model_validator — verify it
         field_map = simple_schema._model_field_map
         # Company and Person should appear in the map (reachable from Project)
-        from .conftest import Company, Person
+        from .conftest import Company, Person  # ty: ignore[import-not-found]  # pytest resolves conftest at collection
 
         assert Company in field_map
         assert Person in field_map
@@ -70,26 +70,26 @@ class TestBuildModelFieldMap:
 
 class TestDeduceNodeFieldPaths:
     def test_root_model_gets_empty_path(self, simple_schema) -> None:
-        from .conftest import Project
+        from .conftest import Project  # ty: ignore[import-not-found]  # pytest resolves conftest at collection
 
         proj = next(n for n in simple_schema.nodes if n.node_class is Project)
         assert proj.field_paths == [""]
 
     def test_direct_field_path_deduced(self, simple_schema) -> None:
-        from .conftest import Company
+        from .conftest import Company  # ty: ignore[import-not-found]  # pytest resolves conftest at collection
 
         comp = next(n for n in simple_schema.nodes if n.node_class is Company)
         assert "client" in comp.field_paths
 
     def test_optional_field_path_deduced(self, simple_schema) -> None:
-        from .conftest import Person
+        from .conftest import Person  # ty: ignore[import-not-found]  # pytest resolves conftest at collection
 
         person = next(n for n in simple_schema.nodes if n.node_class is Person)
         # Person appears via Project.lead (optional) and Project.team (list)
         assert any("lead" in p or "team" in p for p in person.field_paths)
 
     def test_list_path_marked_as_list(self, simple_schema) -> None:
-        from .conftest import Person
+        from .conftest import Person  # ty: ignore[import-not-found]  # pytest resolves conftest at collection
 
         person = next(n for n in simple_schema.nodes if n.node_class is Person)
         team_paths = [p for p in person.field_paths if "team" in p]
@@ -174,14 +174,14 @@ class TestDeduceRelationFieldPaths:
 
 class TestComputeExcludedFields:
     def test_relation_target_excluded_from_source(self, simple_schema) -> None:
-        from .conftest import Project
+        from .conftest import Project  # ty: ignore[import-not-found]  # pytest resolves conftest at collection
 
         project_node = next(n for n in simple_schema.nodes if n.node_class is Project)
         # 'client' is a FOR_CLIENT target → must be in excluded_fields of project_node
         assert "client" in project_node.excluded_fields
 
     def test_non_relation_field_not_excluded(self, simple_schema) -> None:
-        from .conftest import Project
+        from .conftest import Project  # ty: ignore[import-not-found]  # pytest resolves conftest at collection
 
         project_node = next(n for n in simple_schema.nodes if n.node_class is Project)
         assert "title" not in project_node.excluded_fields

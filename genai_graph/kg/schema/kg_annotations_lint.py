@@ -413,7 +413,7 @@ def validate_kg_annotations(
     from genai_tk.config_mgmt.features import require_feature
 
     require_feature("linkml", context="genai_graph.kg.schema.kg_annotations_lint")
-    from linkml_runtime.utils.schemaview import SchemaView
+    from linkml_runtime.utils.schemaview import SchemaView  # ty: ignore[import-not-found]  # guarded by require_feature above
 
     views: list[tuple[Path, SchemaView]] = []
     for rp in valid_paths_for_sv:

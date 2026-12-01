@@ -90,6 +90,10 @@ class ConnectionManager(BaseModel, ABC):
     def close_all(self) -> None:
         """Dispose every connection this manager handed out, in a safe order."""
 
+    def live_count(self) -> int:
+        """Return how many connections this manager currently holds."""
+        raise NotImplementedError
+
 
 class ThreadLocalConnectionManager(ConnectionManager):
     """One connection per (thread, target), with every handle tracked for shutdown.

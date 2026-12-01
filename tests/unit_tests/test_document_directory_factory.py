@@ -105,9 +105,12 @@ class TestDocumentDirectoryFactory:
         factory = DocumentDirectoryFactory(data_root=str(tmp_path))
         doc = factory.get_struct_data_by_key(str(test_file))
 
-        assert doc is not None
+        from genai_graph.kg.nodes.document import Document
+
+        assert isinstance(doc, Document)
         assert doc.filename == "sample.md"
         assert doc.path == str(test_file)
+        assert doc.file_size is not None
         assert doc.file_size > 0
 
     def test_get_keys_discovers_files(self, tmp_path: Path) -> None:

@@ -41,7 +41,7 @@ def test_watchdog_detects_suspend():
     fake = FakeTime()
     monkey_time = types.SimpleNamespace(time=fake.time, monotonic=fake.monotonic)
     original = watchdog_module.time
-    watchdog_module.time = monkey_time  # type: ignore[assignment]
+    watchdog_module.time = monkey_time  # type: ignore[assignment]  # ty: ignore[invalid-assignment]  # deliberate module-attr monkeypatch
     w = SuspendWatchdog(interval=0.01, threshold=10.0)
     w.start()
     try:

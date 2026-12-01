@@ -16,11 +16,11 @@ from pathlib import Path
 
 import pytest
 
-from genai_graph.kg.backend import create_in_memory_backend
+from genai_graph.kg.backend import KgBackend, create_in_memory_backend
 from genai_graph.kg.export import generate_dag_html, generate_html
 
 
-def _build_tiny_tree(backend: object) -> None:
+def _build_tiny_tree(backend: KgBackend) -> None:
     """Create Folder -> Document -> Section -> Subsection tables and rows."""
     # Node tables.
     backend.execute("CREATE NODE TABLE Folder(id STRING PRIMARY KEY, name STRING)")
@@ -50,14 +50,14 @@ def _extract_json_var(html: str, var: str, until: str) -> list[dict]:
 
 
 @pytest.fixture
-def dag_backend() -> object:
+def dag_backend() -> KgBackend:
     """An in-memory Ladybug backend populated with a tiny document tree."""
     backend = create_in_memory_backend()
     _build_tiny_tree(backend)
     return backend
 
 
-def test_generate_dag_html_contains_sugiyama_and_data(dag_backend: object, tmp_path: Path) -> None:
+def test_generate_dag_html_contains_sugiyama_and_data(dag_backend: KgBackend, tmp_path: Path) -> None:
     """The DAG page embeds d3-dag/sugiyama and the graph nodes/links as JSON."""
     out = tmp_path / "dag.html"
     html = generate_dag_html(dag_backend, destination_file_path=str(out))
@@ -90,7 +90,7 @@ def test_generate_dag_html_contains_sugiyama_and_data(dag_backend: object, tmp_p
     assert 'var ORIENTATION = "LR"' in html_lr
 
 
-def test_generate_html_force_regression(dag_backend: object, tmp_path: Path) -> None:
+def test_generate_html_force_regression(dag_backend: KgBackend, tmp_path: Path) -> None:
     """generate_html still produces the force-directed page after the refactor."""
     out = tmp_path / "force.html"
     html = generate_html(dag_backend, destination_file_path=str(out))

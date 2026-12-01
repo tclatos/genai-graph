@@ -54,7 +54,7 @@ if TYPE_CHECKING:
 _DEFAULT_MAX_WORKERS = 4
 
 
-@flow(name="create_kg_flow", task_runner=ThreadPoolTaskRunner(max_workers=_DEFAULT_MAX_WORKERS))  # type: ignore[arg-type]
+@flow(name="create_kg_flow", task_runner=ThreadPoolTaskRunner(max_workers=_DEFAULT_MAX_WORKERS))  # type: ignore[arg-type]  # ty: ignore[no-matching-overload]
 def create_kg_flow(
     config_name: str | None = None,
     delete_first: bool = False,

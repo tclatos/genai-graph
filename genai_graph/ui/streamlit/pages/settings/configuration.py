@@ -22,7 +22,7 @@ def display_config_info() -> None:
     config = global_config()
 
     st.subheader("Current Configuration")
-    st.info(f"**Selected configuration:** {config.selected_config}")
+    st.info(f"**Selected configuration:** {config.active_context}")
 
     # Display key configuration values
     st.markdown("**Key Configuration Values:**")
@@ -48,11 +48,10 @@ def display_config_info() -> None:
 
     # Create a table showing API key status
     api_key_data = []
-    for provider, (_, key_name) in PROVIDER_INFO.items():
+    for provider, provider_info in PROVIDER_INFO.items():
+        key_name = provider_info.api_key_env_var
         if key_name and key_name in os.environ:
-            is_set = key_name in os.environ
-            status = "✅ Set" if is_set else "❌ Not set"
-            api_key_data.append({"Provider": provider, "Environment Variable": key_name, "Status": status})
+            api_key_data.append({"Provider": provider, "Environment Variable": key_name, "Status": "✅ Set"})
 
     if api_key_data:
         st.table(api_key_data)
@@ -64,7 +63,8 @@ def llm_configuration_section() -> None:
     """LLM configuration controls."""
     st.subheader("LLM Configuration")
 
-    llm_selector_widget(st)
+    # The streamlit module duck-types DeltaGenerator here (same method surface).
+    llm_selector_widget(st)  # ty: ignore[invalid-argument-type]
 
     # Cache Configuration
     cache_method = st.selectbox(

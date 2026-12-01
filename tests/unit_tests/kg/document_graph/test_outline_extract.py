@@ -136,6 +136,7 @@ class TestExtractOutline:
 
         # Poison the cache with garbage so _load_cached returns None.
         cache_path = _cache_path(config, _resolve_llm_id(config), "deadbeef")
+        assert cache_path is not None
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_text("{ not valid json", encoding="utf-8")
 

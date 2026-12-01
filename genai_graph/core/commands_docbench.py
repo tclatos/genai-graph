@@ -136,7 +136,7 @@ class DocBenchCommands(CliTopCommand):
             resolved_db = _resolve_db_path(db_path, profile=profile)
 
             if tui or document is None:
-                from genai_graph.kg.query.document_graph_tui import run_document_graph_tui
+                from genai_graph.ui.textual.apps.document_graph_tui import run_document_graph_tui
 
                 run_document_graph_tui(resolved_db)
                 return
@@ -150,7 +150,7 @@ class DocBenchCommands(CliTopCommand):
             if not rows:
                 console.print(f"[yellow]No sections found for document: {document}[/yellow]")
                 return
-            console.print(render_toc_outline(rows))  # type: ignore[arg-type]
+            console.print(render_toc_outline(rows))
 
         @cli_app.command("tui")
         def tui(
@@ -168,7 +168,7 @@ class DocBenchCommands(CliTopCommand):
         ) -> None:
             """Launch the interactive Textual TUI to browse the Document Graph."""
             resolved_db = _resolve_db_path(db_path, profile=profile)
-            from genai_graph.kg.query.document_graph_tui import run_document_graph_tui
+            from genai_graph.ui.textual.apps.document_graph_tui import run_document_graph_tui
 
             run_document_graph_tui(resolved_db)
 

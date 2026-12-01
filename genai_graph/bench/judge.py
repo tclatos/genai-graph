@@ -107,7 +107,7 @@ async def evaluate_single_run(
     # Calculate deterministic reward score if reward function is available (e.g. OfficeQA reward.py)
     reward_score: float | None = None
     try:
-        from officeqa.reward import score_answer as officeqa_score_answer
+        from officeqa.reward import score_answer as officeqa_score_answer  # ty: ignore[import-not-found]  # optional officeqa extra
 
         gt_str = str(r_record.gold_answer or "")
         pred_str = str(r_record.agent_answer or "")

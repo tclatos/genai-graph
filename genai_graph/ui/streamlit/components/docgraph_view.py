@@ -300,7 +300,8 @@ async def fetch_section_markdown_async(backend: KgBackend, section_id: str) -> s
     """Asynchronously reconstruct the full markdown text for a section."""
     from genai_graph.kg.query.document_graph_tools import reconstruct_section
 
-    return await asyncio.to_thread(reconstruct_section, backend, section_id)
+    # Lambda (not a bare callable) so the checker resolves the non-query overload's return.
+    return await asyncio.to_thread(lambda: reconstruct_section(backend, section_id))
 
 
 # ---------------------------------------------------------------------------

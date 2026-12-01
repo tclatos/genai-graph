@@ -65,7 +65,7 @@ def _normalize_key(value: str) -> str:
     return value
 
 
-def _find_embedded_field_for_class(parent_cls: type[BaseModel], embedded_cls: type[BaseModel]) -> str | None:
+def _find_embedded_field_for_class(parent_cls: type, embedded_cls: type[BaseModel]) -> str | None:
     """Return the field name on *parent_cls* that holds *embedded_cls*.
 
     The field may be typed directly as the embedded class, or wrapped inside
@@ -77,10 +77,12 @@ def _find_embedded_field_for_class(parent_cls: type[BaseModel], embedded_cls: ty
     """
     import types
 
-    if not hasattr(parent_cls, "model_fields"):
+    # Non-Pydantic classes have no ``model_fields`` (getattr default covers them).
+    model_fields = getattr(parent_cls, "model_fields", None)
+    if not model_fields:
         return None
 
-    for field_name, field_info in parent_cls.model_fields.items():
+    for field_name, field_info in model_fields.items():
         annotation = field_info.annotation
         origin = get_origin(annotation)
         args = get_args(annotation)
@@ -112,7 +114,7 @@ def _find_embedded_field_for_class(parent_cls: type[BaseModel], embedded_cls: ty
     return None
 
 
-def find_embedded_field_for_class(parent_cls: type[BaseModel], embedded_cls: type[BaseModel]) -> str | None:
+def find_embedded_field_for_class(parent_cls: type, embedded_cls: type[BaseModel]) -> str | None:
     """Public API wrapper over :func:`_find_embedded_field_for_class`."""
 
     return _find_embedded_field_for_class(parent_cls, embedded_cls)
@@ -1030,7 +1032,7 @@ class GraphSchema(BaseModel):
 
         # Create embeddings store
         embeddings_store = EmbeddingsStore.create_from_config(embeddings_store_config)
-        vector_store = embeddings_store.get()
+        vector_store = embeddings_store.get_vector_store()
 
         documents: list[Document] = []
 

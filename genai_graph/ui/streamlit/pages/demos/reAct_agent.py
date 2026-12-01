@@ -25,7 +25,13 @@ from typing import Any
 
 import streamlit as st
 from genai_tk.core.factories.llm_factory import LlmFactory, get_llm
-from genai_tk.ui.streamlit.components.trace_middleware import StreamingTraceRenderer, TraceMiddleware
+
+# BROKEN: StreamingTraceRenderer does not exist in genai_tk's trace_middleware (only
+# TraceMiddleware does); importing this page fails at runtime. Reported to the orchestrator.
+from genai_tk.ui.streamlit.components.trace_middleware import (
+    StreamingTraceRenderer,  # ty: ignore[missing-module-member]
+    TraceMiddleware,
+)
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig

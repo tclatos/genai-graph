@@ -62,6 +62,20 @@ class KgBackend(QueryExecutor, ABC):
     _docgraph_col_cache: dict[str, set[str]] | None = None
     _docgraph_rel_cache: set[str] | None = None
 
+    # Raw native driver handles. Only concrete backends that expose their
+    # driver assign these (e.g. LadybugBackend sets both in ``__init__``);
+    # call sites duck-type via ``hasattr`` before touching them.
+    conn: Any
+    db: Any
+
+    def ensure_vector_extension(self) -> bool:
+        """Load the backend's native vector extension (default: unavailable)."""
+        return False
+
+    def create_vector_index(self, table_name: str, field_name: str, index_name: str, metric: str = "cosine") -> None:
+        """Create a vector index (unsupported by default; capable backends override)."""
+        return None
+
     @abstractmethod
     def connect(self, connection_string: str) -> None:
         """Connect to the graph database.

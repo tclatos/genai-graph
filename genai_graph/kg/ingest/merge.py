@@ -823,19 +823,120 @@ def _count_relationships(conn: KgBackend, rel_name: str) -> int:
     return int(df.iloc[0, 0])
 
 
+def _introspect_rel_column_types(conn: KgBackend, rel_name: str) -> dict[str, str]:
+    """Return `{column_name: ladybug_ddl_type}` for a relationship table if available."""
+    try:
+        rows = conn.execute(f"CALL table_info('{rel_name}') RETURN *")
+        out: dict[str, str] = {}
+        for r in rows:
+            if len(r) >= 3:
+                out[str(r[1])] = str(r[2]).strip()
+        return out
+    except Exception:
+        return {}
+
+
+def _infer_rel_prop_arrow_type(values: list[Any], db_ddl_type: str | None) -> pa.DataType:
+    """Resolve PyArrow DataType for an edge property column from DB DDL or sample values."""
+    if db_ddl_type:
+        return ladybug_type_to_arrow(db_ddl_type)
+    for v in values:
+        if v is None or v == "":
+            continue
+        if isinstance(v, Enum):
+            return pa.string()
+        if isinstance(v, bool):
+            return pa.bool_()
+        if isinstance(v, int):
+            return pa.int64()
+        if isinstance(v, float):
+            return pa.float64()
+        if isinstance(v, (list, dict, str)):
+            return pa.string()
+    return pa.string()
+
+
+def _clean_rel_prop_value(val: Any, arrow_type: pa.DataType) -> Any:
+    """Clean a single edge property value for typed PyArrow array construction."""
+    if isinstance(val, Enum):
+        val = val.value
+    if val is None or val == "":
+        return None
+    if pa.types.is_string(arrow_type):
+        if isinstance(val, (list, dict)):
+            return json.dumps(val, ensure_ascii=False, default=str)
+        return str(val)
+    if pa.types.is_floating(arrow_type):
+        return float(val)
+    if pa.types.is_integer(arrow_type):
+        return int(val)
+    if pa.types.is_boolean(arrow_type):
+        return bool(val)
+    if pa.types.is_list(arrow_type):
+        if isinstance(val, str):
+            try:
+                parsed = json.loads(val)
+                val = parsed if isinstance(parsed, list) else [val]
+            except Exception:
+                val = [val]
+        if isinstance(val, list):
+            return [_clean_rel_prop_value(it, arrow_type.value_type) for it in val if it is not None]
+        return [val]
+    return val
+
+
+def _execute_point_rel_merges(
+    ladybug_conn: Any,
+    chunk: list[dict[str, Any]],
+    from_type: str,
+    from_key_field: str,
+    to_type: str,
+    to_key_field: str,
+    rel_name: str,
+    prop_cols_list: list[str],
+) -> None:
+    """Fallback row-by-row parameterized MERGE for backends without Arrow LOAD FROM support."""
+    for row in chunk:
+        from_id_val = row["from_id"]
+        to_id_val = row["to_id"]
+        merge_q = (
+            f"MATCH (from:{from_type} {{{from_key_field}: $from_id}}), "
+            f"(to:{to_type} {{{to_key_field}: $to_id}}) "
+            f"MERGE (from)-[r:{rel_name}]->(to)"
+        )
+        set_parts: list[str] = []
+        params: dict[str, Any] = {
+            "from_id": from_id_val,
+            "to_id": to_id_val,
+        }
+        for col in prop_cols_list:
+            val = row.get(col)
+            if isinstance(val, Enum):
+                val = val.value
+            if val is not None and val != "":
+                if isinstance(val, (list, dict)):
+                    val = json.dumps(val, ensure_ascii=False, default=str)
+                param_name = f"p_{col}"
+                set_parts.append(f"r.{col} = ${param_name}")
+                params[param_name] = val
+        if set_parts:
+            merge_q += " SET " + ", ".join(set_parts)
+        ladybug_conn.execute(merge_q, parameters=params)
+
+
 def merge_relationships_batch(
     conn: KgBackend,
     relationships: list[RelationshipRecord],
     registry: NodeTypeRegistry,
     id_mapping: NodeIdMapping,
 ) -> int:
-    """Merge relationships using DataFrame-based batch operations.
+    """Merge relationships using vectorized PyArrow ``LOAD FROM`` batch operations.
 
-    Groups relationships by type and uses ``LOAD FROM df MATCH ... MERGE`` for
-    efficient batch relationship creation. No-property relationships use a
-    single ``LOAD FROM`` with inline ``{key: col}`` node patterns (point
-    lookups, no cross product); relationships with properties fall back to
-    row-by-row parameterized ``MERGE ... SET``.
+    Groups relationships by ``(from_type, to_type, rel_name)``, deduplicates
+    ``(from_id, to_id)`` pairs within each group while preserving latest non-empty
+    properties, builds typed PyArrow columns for both endpoints and edge properties,
+    and executes ``LOAD FROM arrow_rel_table MATCH ... MERGE (from)-[r:REL]->(to) SET ...``
+    in chunks of 2,000 rows (with automatic fallback to parameterized point merges).
 
     Args:
         conn: Graph database connection
@@ -887,6 +988,7 @@ def merge_relationships_batch(
 
     # Get the database connection
     ladybug_conn = conn.conn if hasattr(conn, "conn") else conn  # type: ignore[union-attr]
+    rel_col_types_cache: dict[str, dict[str, str]] = {}
 
     total_created = 0
 
@@ -900,19 +1002,25 @@ def merge_relationships_batch(
         from_key_field = rel_list[0]["from_key_field"]
         to_key_field = rel_list[0]["to_key_field"]
 
-        # Build row data - remove key field info
-        row_data: list[dict[str, Any]] = []
+        # Build deduplicated row data keyed by (from_id, to_id), preserving latest non-empty edge properties
+        dedup_map: dict[tuple[str, str], dict[str, Any]] = {}
         property_cols: set[str] = set()
         for rel_data in rel_list:
-            row: dict[str, Any] = {
-                "from_id": rel_data["from_id"],
-                "to_id": rel_data["to_id"],
-            }
+            f_str = str(rel_data["from_id"])
+            t_str = str(rel_data["to_id"])
+            pair_key = (f_str, t_str)
+            row = dedup_map.get(pair_key)
+            if row is None:
+                row = {"from_id": f_str, "to_id": t_str}
+                dedup_map[pair_key] = row
             for k, v in rel_data.items():
                 if k not in ("from_id", "to_id", "from_key_field", "to_key_field"):
-                    row[k] = v
                     property_cols.add(k)
-            row_data.append(row)
+                    if v is not None and v != "":
+                        row[k] = v
+                    elif k not in row:
+                        row[k] = None
+        row_data = list(dedup_map.values())
 
         # Filter out properties that have all None/empty values
         non_empty_prop_cols: set[str] = set()
@@ -923,105 +1031,98 @@ def merge_relationships_batch(
                     non_empty_prop_cols.add(col)
                     break
 
-        property_cols = non_empty_prop_cols
+        if rel_name not in rel_col_types_cache:
+            rel_col_types_cache[rel_name] = _introspect_rel_column_types(conn, rel_name)
+        db_col_types = rel_col_types_cache[rel_name]
 
-        # Use MERGE for relationships to avoid duplicates when the same relationship
-        # is created from multiple sources (e.g., both BAML extraction and Neo4j import).
-        # This ensures (from)-[r:REL]->(to) is only created once per node pair.
-        # Count before/after so the total reflects rows actually created (MERGE is
-        # idempotent, so the delta is exact) instead of the input row count, which
-        # over-reports when rows already exist or — as the old no-property path did —
-        # the MERGE silently matches nothing.
+        property_cols = (
+            {c for c in non_empty_prop_cols if c in db_col_types} if db_col_types else non_empty_prop_cols
+        )
+
+        prop_cols_list = sorted(property_cols)
+        prop_arrow_types: dict[str, pa.DataType] = {
+            col: _infer_rel_prop_arrow_type([r.get(col) for r in row_data], db_col_types.get(col))
+            for col in prop_cols_list
+        }
+
         before = _count_relationships(conn, rel_name)
         try:
-            if property_cols:
-                # Ladybug's LOAD FROM doesn't support inline property assignment
-                # in MERGE for relationships. Use row-by-row creation with SET.
-                prop_cols_list = sorted(property_cols)
-                for row in row_data:
-                    from_id_val = row["from_id"]
-                    to_id_val = row["to_id"]
-                    merge_q = (
-                        f"MATCH (from:{from_type} {{{from_key_field}: $from_id}}), "
-                        f"(to:{to_type} {{{to_key_field}: $to_id}}) "
-                        f"MERGE (from)-[r:{rel_name}]->(to)"
-                    )
-                    set_parts = []
-                    params: dict[str, Any] = {
-                        "from_id": from_id_val,
-                        "to_id": to_id_val,
-                    }
-                    for col in prop_cols_list:
-                        val = row.get(col)
-                        if val is not None and val != "":
-                            # Convert lists to JSON for storage
-                            if isinstance(val, list):
-                                val = json.dumps(val)
-                            param_name = f"p_{col}"
-                            set_parts.append(f"r.{col} = ${param_name}")
-                            params[param_name] = val
-                    if set_parts:
-                        merge_q += " SET " + ", ".join(set_parts)
-                    ladybug_conn.execute(merge_q, parameters=params)
-            else:
-                # No properties: a single LOAD FROM with inline ``{key: col}``
-                # node patterns — each endpoint is a point lookup, so there is no
-                # CROSS PRODUCT (the concern that motivated the old two-stage
-                # form). NOTE: arrow_rel_table is read by name from this frame by
-                # Ladybug's LOAD FROM scanner.
-                #
-                # The previous two-stage form (``MATCH (from) WHERE from.k=from_id
-                # WITH from, to_id MATCH (to) WHERE to.k=to_id``) silently created
-                # 0 rows: ``WITH from, to_id`` dropped the LOAD FROM column binding
-                # after the first MATCH, so the second MATCH matched nothing and
-                # HAS_SECTION/HAS_SUBSECTION tables stayed empty despite the build
-                # reporting a non-zero relationship count.
-                # Chunk to avoid buffer pool exhaustion on large batches (>5k rows)
-                chunk_size = 2000
-                for chunk_start in range(0, len(row_data), chunk_size):
-                    chunk = row_data[chunk_start : chunk_start + chunk_size]
-                    arrow_rel_table = pa.table(  # noqa: F841
-                        {
-                            "from_id": [row["from_id"] for row in chunk],
-                            "to_id": [row["to_id"] for row in chunk],
-                        }
-                    )
+            chunk_size = 2000
+            for chunk_start in range(0, len(row_data), chunk_size):
+                chunk = row_data[chunk_start : chunk_start + chunk_size]
+                arrow_cols: dict[str, pa.Array] = {
+                    "from_id": pa.array([r["from_id"] for r in chunk], type=pa.string()),
+                    "to_id": pa.array([r["to_id"] for r in chunk], type=pa.string()),
+                }
+                set_clauses: list[str] = []
+                for col in prop_cols_list:
+                    pa_type = prop_arrow_types[col]
+                    arrow_col_name = f"__p_{col}"
+                    cleaned_vals = [_clean_rel_prop_value(r.get(col), pa_type) for r in chunk]
+                    arrow_cols[arrow_col_name] = pa.array(cleaned_vals, type=pa_type)
+                    if pa.types.is_string(pa_type):
+                        set_clauses.append(
+                            f"r.{col} = CASE WHEN {arrow_col_name} IS NOT NULL AND {arrow_col_name} <> '' "
+                            f"THEN {arrow_col_name} ELSE r.{col} END"
+                        )
+                    else:
+                        set_clauses.append(
+                            f"r.{col} = CASE WHEN {arrow_col_name} IS NOT NULL THEN {arrow_col_name} ELSE r.{col} END"
+                        )
+
+                # NOTE: arrow_rel_table is read by name from this frame by Ladybug's LOAD FROM scanner.
+                arrow_rel_table = pa.table(arrow_cols)  # noqa: F841
+                if set_clauses:
+                    merge_rel_query = f"""
+                        LOAD FROM arrow_rel_table
+                        MATCH (from:{from_type} {{{from_key_field}: from_id}}),
+                              (to:{to_type} {{{to_key_field}: to_id}})
+                        MERGE (from)-[r:{rel_name}]->(to)
+                        SET {", ".join(set_clauses)}
+                    """
+                else:
                     merge_rel_query = f"""
                         LOAD FROM arrow_rel_table
                         MATCH (from:{from_type} {{{from_key_field}: from_id}}),
                               (to:{to_type} {{{to_key_field}: to_id}})
                         MERGE (from)-[:{rel_name}]->(to)
                     """
-                    try:
-                        ladybug_conn.execute(merge_rel_query)
-                    except Exception as batch_err:
-                        logger.warning(
-                            f"Batch LOAD FROM failed for {rel_name} ({len(chunk)} rows): {batch_err}; falling back to point merges"
-                        )
-                        for r in chunk:
-                            f_id = r["from_id"]
-                            t_id = r["to_id"]
-                            point_q = f"""
-                                MATCH (from:{from_type} {{{from_key_field}: $from_id}}),
-                                      (to:{to_type} {{{to_key_field}: $to_id}})
-                                MERGE (from)-[:{rel_name}]->(to)
-                            """
-                            ladybug_conn.execute(point_q, parameters={"from_id": f_id, "to_id": t_id})
+
+                try:
+                    ladybug_conn.execute(merge_rel_query)
+                except Exception as batch_err:
+                    logger.warning(
+                        f"Batch LOAD FROM failed for {rel_name} ({len(chunk)} rows): {batch_err}; falling back to point merges"
+                    )
+                    _execute_point_rel_merges(
+                        ladybug_conn,
+                        chunk,
+                        from_type,
+                        from_key_field,
+                        to_type,
+                        to_key_field,
+                        rel_name,
+                        prop_cols_list,
+                    )
+
             total_created += max(0, _count_relationships(conn, rel_name) - before)
 
             # Collect Arrow table for parquet export if collector is active
             collector = get_parquet_collector()
             if collector is not None:
-                export_cols: dict[str, list[Any]] = {
-                    "from_id": [row["from_id"] for row in row_data],
-                    "to_id": [row["to_id"] for row in row_data],
+                export_cols: dict[str, Any] = {
+                    "from_id": pa.array([row["from_id"] for row in row_data], type=pa.string()),
+                    "to_id": pa.array([row["to_id"] for row in row_data], type=pa.string()),
                 }
-                for col in property_cols:
-                    export_cols[col] = [row.get(col) for row in row_data]
-                export_cols["_from_type"] = [from_type] * len(row_data)
-                export_cols["_to_type"] = [to_type] * len(row_data)
-                export_cols["_from_key_field"] = [from_key_field] * len(row_data)
-                export_cols["_to_key_field"] = [to_key_field] * len(row_data)
+                for col in prop_cols_list:
+                    pa_type = prop_arrow_types[col]
+                    export_cols[col] = pa.array(
+                        [_clean_rel_prop_value(row.get(col), pa_type) for row in row_data], type=pa_type
+                    )
+                export_cols["_from_type"] = pa.array([from_type] * len(row_data), type=pa.string())
+                export_cols["_to_type"] = pa.array([to_type] * len(row_data), type=pa.string())
+                export_cols["_from_key_field"] = pa.array([from_key_field] * len(row_data), type=pa.string())
+                export_cols["_to_key_field"] = pa.array([to_key_field] * len(row_data), type=pa.string())
                 collector.add_relationships(rel_name, pa.table(export_cols))
 
         except Exception as e:

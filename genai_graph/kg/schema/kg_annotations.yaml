@@ -1,0 +1,174 @@
+id: https://w3id.org/genai-graph/kg_annotations
+name: kg_annotations
+title: GenAI-Graph LinkML Knowledge Graph Annotation Vocabulary
+description: >-
+  Declarative metamodel extension vocabulary for compiling LinkML schemas into
+  Ladybug / Kùzu Knowledge Graphs via LinkMLSchemaCompiler and LinkMLGraphFactory.
+  Note: LinkML's yaml_loader requires every entry under `annotations:` to be a
+  scalar value (string, boolean, number, or `|` YAML block scalar). Structured
+  mappings/lists (such as `kg_context_links`, `kg_dispatch_targets`, `kg_prop_map`,
+  `kg_extra_columns`, and `kg_aux_relations`) must be serialized as flow strings
+  or `|` block scalars.
+imports:
+  - linkml:types
+prefixes:
+  kg: https://w3id.org/genai-graph/kg_annotations/
+  linkml: https://w3id.org/linkml/
+default_prefix: kg
+default_range: string
+
+enums:
+  KgRoleEnum:
+    description: Architectural role of a LinkML class during Knowledge Graph compilation.
+    permissible_values:
+      node:
+        description: Canonical or DTO graph node persisted to a Ladybug NODE TABLE.
+      edge:
+        description: Reified relationship class projected to one or more Ladybug REL TABLEs.
+      view_root:
+        description: "Extraction batch or document-view root container (`tree_root: true`)."
+      embedded:
+        description: "Embedded value object stored inline as a Ladybug `STRUCT(...)` column."
+      json:
+        description: "Value object serialized as a JSON `STRING` column (`[]` or `{}` via `kg_json_shape`)."
+      external:
+        description: "External node table owned by another factory (e.g. `Opportunity`, `MarkdownSection`)."
+      ignore:
+        description: "Epistemic or transient class excluded from graph projection."
+
+  KgMergePolicyEnum:
+    description: Commutative property-fusion policy when merging duplicate node primary keys across views.
+    permissible_values:
+      default:
+        description: Standard non-empty property overwrite + list union + JSON object merge.
+      prefer_specific_enum:
+        description: "Prevents generic fallback enum values (e.g. `INCONNU`, `UNKNOWN`, `OTHER`) from overwriting specific values."
+
+  KgStorageModeEnum:
+    description: Slot-level storage override for complex or excluded fields on a node class.
+    permissible_values:
+      json:
+        description: "Serialize slot payload to a JSON `STRING` column (`kg_json_shape: list | kv_dict`)."
+      struct:
+        description: "Store single-valued sub-model as a typed Ladybug `STRUCT(...)` column."
+      exclude:
+        description: "Omit slot from the node's scalar columns (e.g. when projected purely as an edge)."
+
+  KgJsonShapeEnum:
+    description: "Serialization shape when `kg_storage: json` is set on a multivalued slot."
+    permissible_values:
+      list:
+        description: "JSON array (`[...]`)."
+      kv_dict:
+        description: "Key-value JSON object (`{item.name: item.value}`) for `name`/`value` fact pairs."
+
+  KgDirectionEnum:
+    description: Edge direction relative to the declaring node class.
+    permissible_values:
+      out:
+        description: "Outgoing edge `(DeclaringNode)-[:REL]->(TargetNode)`."
+      "in":
+        description: "Incoming edge `(TargetNode)-[:REL]->(DeclaringNode)`."
+
+slots:
+  # ── Class-level role & table mapping ────────────────────────────────────────
+  kg_role:
+    range: KgRoleEnum
+    description: Explicit KG role (`node`, `edge`, `view_root`, `embedded`, `json`, `external`, `ignore`).
+  kg_node:
+    range: boolean
+    description: Shorthand boolean flag marking a class (or `view_root`) as a graph node.
+  kg_edge:
+    range: boolean
+    description: Shorthand boolean flag marking a class as a reified graph edge.
+  kg_embedded:
+    range: boolean
+    description: Shorthand boolean flag marking a class as an embedded `STRUCT`.
+  kg_external:
+    range: boolean
+    description: Shorthand boolean flag marking a class as an externally managed node table.
+  kg_ignore:
+    range: boolean
+    description: Exclude a class or slot from KG compilation and extraction.
+  kg_table:
+    description: Target Ladybug `NODE TABLE` name when decoupling LinkML DTO class names from canonical graph tables.
+
+  # ── Node identity, display name, fusion & embeddings ────────────────────────
+  kg_key_from:
+    description: Primary key column/slot name (or `AUTO_ID`).
+  kg_key_template:
+    description: Deterministic composite PK template supporting `{slot}`, `{slug:slot}`, `{context.key}`, and `{sha256_8}`.
+  kg_name_from:
+    description: Slot used as the human-readable display `name` property.
+  kg_name_template:
+    description: 'Display name template (e.g. "{type} {identifiant}" or "{context.parent_name} [{context.slot_name}]").'
+  kg_merge_policy:
+    range: KgMergePolicyEnum
+    description: Order-independent cross-view entity fusion policy (`default` or `prefer_specific_enum`).
+  kg_project_grounding:
+    range: boolean
+    description: Whether to project `_ontology_*` / `railml_meaning` grounding columns onto the node or edge table.
+  kg_extra_columns:
+    description: "YAML/JSON dict string `{col_name: LADYBUG_DDL_TYPE}` declaring extra columns on the node table."
+  kg_context_links:
+    description: >-
+      YAML block-scalar list of `{context_key, column?, target?, from_external_node?, relation?, direction?}`
+      specs binding `IngestContext` attributes to node columns and anchor relationships.
+  kg_index_fields:
+    description: Comma/pipe-separated list or YAML list of text slots to index with vector embeddings.
+  kg_embed_template:
+    description: String template rendered to compute a semantic embedding vector on the node.
+  kg_embed_column:
+    description: Target `FLOAT[dim]` column name storing the rendered `kg_embed_template` vector.
+
+  # ── Edge class annotations (`kg_role: edge`) ────────────────────────────────
+  kg_from_parent:
+    range: boolean
+    description: Inline citation/edge mode where the source endpoint is the owning parent node.
+  kg_from_slot:
+    description: Slot on an edge class holding the source node primary key.
+  kg_from_target:
+    description: Source node class or table label(s) for a standalone edge class.
+  kg_to_slot:
+    description: Slot on an edge class holding the target node primary key.
+  kg_to_target:
+    description: Target node class or table label(s) for an edge class.
+  kg_target:
+    description: Target node class or table label(s) for a slot FK, inline edge, or context link.
+  kg_relation:
+    description: "Relationship table name (`CREATE REL TABLE <NAME>`)."
+  kg_relation_inverse:
+    description: "Incoming relationship table name (`direction: in` shorthand on slot context links)."
+  kg_relation_direction:
+    range: KgDirectionEnum
+    description: Direction of a slot-level relationship (`out` or `in`).
+  kg_relation_from_slot:
+    description: Slot on an edge class whose enum/string value dynamically names the relationship table.
+  kg_dispatch_targets:
+    description: >-
+      YAML/JSON dict string `{slot_name: [TargetClassOrTable, RELATION_NAME]}` for conditional/XOR
+      multi-target edge dispatch.
+  kg_prop_map:
+    description: "YAML/JSON dict string `{source_slot: edge_property_name}` renaming edge properties."
+  kg_aux_relations:
+    description: >-
+      YAML block-scalar list of `{slot, relation, target, from_endpoint?, prop_slots?, description?}`
+      specs preserving hyper-edge auxiliary relationships.
+
+  # ── View-root & slot storage annotations ────────────────────────────────────
+  kg_anchor_slot:
+    description: Slot on a `view_root` class identifying the anchor provenance node (e.g. `source`).
+  kg_anchor_relation:
+    description: Relationship name emitted from the `view_root`'s `kg_anchor_slot` node to a child node slot.
+  kg_discriminator_path:
+    description: Dot-path inspected on raw JSON payloads to auto-route multi-view files to a `view_root`.
+  kg_discriminator_values:
+    description: Comma/pipe-separated list or YAML list of discriminator values matching this `view_root`.
+  kg_storage:
+    range: KgStorageModeEnum
+    description: Slot storage override (`json`, `struct`, or `exclude`).
+  kg_json_shape:
+    range: KgJsonShapeEnum
+    description: "JSON serialization shape when `kg_storage: json` (`list` or `kv_dict`)."
+  kg_context_from:
+    description: "`IngestContext` attribute name populating this slot and optional context relationship."

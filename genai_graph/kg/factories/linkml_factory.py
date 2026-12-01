@@ -430,18 +430,31 @@ def resolve_linkml_instance_grounding(
 # ---------------------------------------------------------------------------
 
 
-def _format_name_template(template: str, data: dict[str, Any], fallback_fields: tuple[str, ...], default: str) -> str:
+def _format_name_template(
+    template: str,
+    data: dict[str, Any],
+    fallback_fields: tuple[str, ...],
+    default: str,
+    context: IngestContext | None = None,
+) -> str:
     """Format a human-readable display label from `kg_name_template` without rendering 'None'."""
 
-    def _repl(match: re.Match[str]) -> str:
-        field = match.group(1)
+    def _lookup(field: str) -> str:
+        if field.startswith("context.") and context is not None:
+            cval = context.get_value(field.split(".", 1)[1])
+            return str(_enum_str(cval) or "").strip()
         val = _enum_str(data.get(field))
+        if (val is None or val == "") and context is not None:
+            val = _enum_str(context.get_value(field))
         return val.strip() if val else ""
 
-    rendered = re.sub(r"\{([a-zA-Z0-9_]+)\}", _repl, template)
+    def _repl(match: re.Match[str]) -> str:
+        return _lookup(match.group(1).strip())
+
+    rendered = re.sub(r"\{([a-zA-Z0-9_.]+)\}", _repl, template)
     rendered = re.sub(r"\s+", " ", rendered).strip()
     # If all placeholders were empty (only static prefix left or empty), fall back
-    has_any_field = any(bool(_enum_str(data.get(m))) for m in re.findall(r"\{([a-zA-Z0-9_]+)\}", template))
+    has_any_field = any(bool(_lookup(m)) for m in re.findall(r"\{([a-zA-Z0-9_.]+)\}", template))
     if rendered and has_any_field:
         return rendered
     for fb in fallback_fields:
@@ -466,6 +479,9 @@ def render_key_template(template: str, data: dict[str, Any], context: IngestCont
         expr = match.group(1).strip()
         if expr == "sha256_8":
             return sha256_8
+        if expr.startswith("slug:context."):
+            ck = expr.split("slug:context.", 1)[1]
+            return _slugify(str(context.get_value(ck) or ""))
         if expr.startswith("context."):
             ck = expr.split(".", 1)[1]
             cval = context.get_value(ck)
@@ -822,8 +838,13 @@ class LinkMLSchemaCompiler:
                 # Slot-level relationship (inlined child node OR non-inlined / primitive FK)
                 rel_name = get_annotation_value(s_anns, "kg_relation")
                 raw_target = get_annotation_value(s_anns, "kg_target")
+                target_has_id = (
+                    class_to_contract[s_range].schemaview.get_identifier_slot(s_range) is not None
+                    if s_range in class_to_contract
+                    else True
+                )
                 is_inlined_node = range_role == "node" and bool(
-                    getattr(slot, "inlined", False) or getattr(slot, "inlined_as_list", False)
+                    getattr(slot, "inlined", False) or getattr(slot, "inlined_as_list", False) or not target_has_id
                 )
 
                 if rel_name or is_inlined_node or (range_role in ("node", "external") and not is_inlined_node):
@@ -893,6 +914,28 @@ class LinkMLSchemaCompiler:
                 )
                 nodes_by_label[table_name] = gnode
                 graph_nodes.append(gnode)
+            else:
+                # Multiple LinkML DTO classes projecting onto the same canonical `kg_table`:
+                # union json_fields, extra_columns, and scalar fields absent from the primary class!
+                from genai_graph.kg.ingest.arrow_utils import arrow_type_contains_struct, pydantic_annotation_to_arrow
+                from genai_graph.kg.ingest.extract import _get_ladybug_type
+
+                merged_json = set(gnode.json_fields) | json_fields
+                merged_ec = dict(gnode.extra_columns)
+                merged_ec.update(extra_columns)
+                base_fields = set(getattr(gnode.node_class, "model_fields", {}).keys())
+                for mf_name, mf_info in getattr(pyd_cls, "model_fields", {}).items():
+                    if mf_name in base_fields or mf_name in explicit_excluded or mf_name in ("created_at", "updated_at"):
+                        continue
+                    if mf_name in json_fields:
+                        merged_ec.setdefault(mf_name, "STRING")
+                    else:
+                        arr_t = pydantic_annotation_to_arrow(mf_info.annotation)
+                        if not arrow_type_contains_struct(arr_t):
+                            merged_ec.setdefault(mf_name, _get_ladybug_type(mf_info.annotation))
+                gnode.json_fields = merged_json
+                gnode.extra_columns = merged_ec
+                gnode.explicit_excluded_fields = set(gnode.explicit_excluded_fields) | explicit_excluded
 
             node_specs[cls_name] = NodeCompileSpec(
                 class_name=cls_name,
@@ -1412,7 +1455,16 @@ def extract_graph_data_v2(
         # Preserve _original_name and compute display name
         if "name" in item_data and item_data["name"] is not None:
             item_data["_original_name"] = str(item_data["name"])
-        item_data["name"] = nspec.graph_node.get_name_value(item_data, nspec.table_name)
+        if nspec.name_template:
+            item_data["name"] = _format_name_template(
+                nspec.name_template,
+                item_data,
+                (nspec.name_from, nspec.key_from, "id"),
+                f"{nspec.table_name}_unnamed",
+                context=ctx,
+            )
+        else:
+            item_data["name"] = nspec.graph_node.get_name_value(item_data, nspec.table_name)
 
         # Extract inlined child nodes, slot relations, and inline edge classes BEFORE stripping excluded fields
         for sr in nspec.slot_relations:
@@ -1424,7 +1476,7 @@ def extract_graph_data_v2(
                 if v is None or v == "":
                     continue
                 if sr.inlined:
-                    # Recursively extract child node
+                    # Recursively extract child node with parent & slot provenance in IngestContext
                     child_cls_name = type(v).__name__ if hasattr(v, "model_dump") else ""
                     child_spec = plan.node_specs.get(child_cls_name)
                     if child_spec is None and sr.target_labels:
@@ -1433,7 +1485,18 @@ def extract_graph_data_v2(
                             None,
                         )
                     if child_spec is not None:
-                        child_pk = _add_or_merge_node(child_spec, v, ctx)
+                        child_ctx = ctx.model_copy(
+                            update={
+                                "extra": {
+                                    **ctx.extra,
+                                    "parent_pk": pk_val,
+                                    "parent_name": str(item_data.get(nspec.name_from) or item_data.get("name") or pk_val),
+                                    "parent_label": nspec.table_name,
+                                    "slot_name": sr.slot_name,
+                                }
+                            }
+                        )
+                        child_pk = _add_or_merge_node(child_spec, v, child_ctx)
                         if child_pk:
                             # Support legacy p_*_ properties on target child!
                             edge_props: dict[str, Any] = {}

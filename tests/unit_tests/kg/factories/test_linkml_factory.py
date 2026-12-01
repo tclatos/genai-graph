@@ -526,3 +526,236 @@ classes:
     )
     assert len(df_pos) == 1
     assert df_pos.iloc[0]["pos"] == "DROITE"
+
+
+def test_vectorized_merge_relationships_batch_with_properties_and_chunking() -> None:
+    """Verify vectorized Arrow `LOAD FROM` handles >2,000 property-carrying edges, typed columns, NULL preservation, and duplicate pair folding."""
+
+    class SrcNode(BaseModel):
+        id: str
+
+    class DstNode(BaseModel):
+        id: str
+
+    sn = GraphNode(node_class=SrcNode, name_from="id", key_from="id")
+    dn = GraphNode(node_class=DstNode, name_from="id", key_from="id")
+    rel_def = GraphRelation(
+        from_node=sn,
+        to_node=dn,
+        name="CITES_SECTION",
+        properties={"quote": str, "confidence": float, "rank": int, "verified": bool},
+    )
+
+    backend = create_in_memory_backend()
+    create_schema(backend, [sn, dn], [rel_def])
+
+    n_edges = 2350  # Crosses the 2,000-row chunk boundary
+    nodes = NodeDataCollection()
+    for i in range(n_edges):
+        nodes.add("SrcNode", {"id": f"s_{i}", "name": f"s_{i}"})
+        nodes.add("DstNode", {"id": f"d_{i}", "name": f"d_{i}"})
+
+    reg = NodeTypeRegistry.from_graph_nodes([sn, dn])
+    mres = merge_nodes_batch(backend, nodes, reg)
+
+    rels = [
+        RelationshipRecord(
+            "SrcNode",
+            f"s_{i}",
+            "DstNode",
+            f"d_{i}",
+            "CITES_SECTION",
+            {
+                "quote": f"Quote #{i}",
+                "confidence": round((i % 100) / 100.0, 2),
+                "rank": i,
+                "verified": (i % 2 == 0),
+            },
+        )
+        for i in range(n_edges)
+    ]
+    # Include a duplicate (s_0 -> d_0) in the same batch that overrides quote while leaving confidence None
+    rels.append(
+        RelationshipRecord(
+            "SrcNode",
+            "s_0",
+            "DstNode",
+            "d_0",
+            "CITES_SECTION",
+            {"quote": "Updated Quote #0", "confidence": None},
+        )
+    )
+
+    created = merge_relationships_batch(backend, rels, reg, mres.id_mapping)
+    assert created == n_edges
+
+    # Idempotent re-merge with NULL quote preserves existing quote while updating confidence
+    created_again = merge_relationships_batch(
+        backend,
+        [
+            RelationshipRecord(
+                "SrcNode",
+                "s_0",
+                "DstNode",
+                "d_0",
+                "CITES_SECTION",
+                {"quote": None, "confidence": 0.99, "rank": 999, "verified": False},
+            )
+        ],
+        reg,
+        mres.id_mapping,
+    )
+    assert created_again == 0
+
+    df0 = backend.execute_get_as_df(
+        "MATCH (:SrcNode {id: 's_0'})-[r:CITES_SECTION]->(:DstNode {id: 'd_0'}) "
+        "RETURN r.quote AS q, r.confidence AS c, r.rank AS rk, r.verified AS v",
+        union=False,
+    )
+    assert len(df0) == 1
+    assert df0.iloc[0]["q"] == "Updated Quote #0"
+    assert abs(float(df0.iloc[0]["c"]) - 0.99) < 1e-6
+    assert int(df0.iloc[0]["rk"]) == 999
+    assert bool(df0.iloc[0]["v"]) is False
+
+    df_tail = backend.execute_get_as_df(
+        "MATCH (:SrcNode {id: 's_2349'})-[r:CITES_SECTION]->(:DstNode {id: 'd_2349'}) RETURN r.quote AS q, r.rank AS rk",
+        union=False,
+    )
+    assert len(df_tail) == 1
+    assert df_tail.iloc[0]["q"] == "Quote #2349"
+    assert int(df_tail.iloc[0]["rk"]) == 2349
+
+
+def test_multiple_linkml_classes_sharing_kg_table_and_parent_slot_context(tmp_path: Path) -> None:
+    """Verify multiple LinkML assessment classes project into one shared `kg_table` with parent/slot context."""
+    pytest.importorskip("linkml")
+    from genai_tk.extra.structured.linkml_contract import LinkMLContract
+
+    from genai_graph.kg.factories.linkml_factory import IngestContext, LinkMLGraphFactory
+
+    schema_yaml = tmp_path / "shared_table.yaml"
+    schema_yaml.write_text(
+        """id: https://example.org/shared_table
+name: shared_table
+imports:
+  - linkml:types
+prefixes:
+  linkml: https://w3id.org/linkml/
+default_range: string
+
+classes:
+  SLACheck:
+    annotations:
+      kg_role: node
+      kg_table: DimAssessment
+      kg_key_from: assessment_id
+      kg_key_template: "{context.opportunity_id}_{slug:ru_name}_{dimension}"
+      kg_name_template: "{ru_name} [{dimension}]"
+      kg_extra_columns: "{opportunity_id: STRING, ru_name: STRING, dimension: STRING}"
+      kg_context_links: |
+        - context_key: opportunity_id
+          column: opportunity_id
+        - context_key: parent_name
+          column: ru_name
+        - context_key: slot_name
+          column: dimension
+    attributes:
+      classification:
+        required: true
+
+  LocationCheck:
+    annotations:
+      kg_role: node
+      kg_table: DimAssessment
+      kg_key_from: assessment_id
+      kg_key_template: "{context.opportunity_id}_{slug:ru_name}_{dimension}"
+      kg_name_template: "{ru_name} [{dimension}]"
+      kg_extra_columns: "{opportunity_id: STRING, ru_name: STRING, dimension: STRING}"
+      kg_context_links: |
+        - context_key: opportunity_id
+          column: opportunity_id
+        - context_key: parent_name
+          column: ru_name
+        - context_key: slot_name
+          column: dimension
+    attributes:
+      classification:
+        required: false
+      hub_country:
+        required: true
+
+  ParentItem:
+    annotations:
+      kg_role: node
+      kg_key_from: item_id
+      kg_key_template: "{context.opportunity_id}_{slug:item_name}"
+      kg_name_from: item_name
+    attributes:
+      item_name:
+        required: true
+      sla:
+        range: SLACheck
+        inlined: true
+        annotations:
+          kg_relation: ASSESSED_DIMENSION
+          kg_target: DimAssessment
+      offshore:
+        range: LocationCheck
+        inlined: true
+        annotations:
+          kg_relation: ASSESSED_DIMENSION
+          kg_target: DimAssessment
+
+  BatchRoot:
+    tree_root: true
+    annotations:
+      kg_role: view_root
+    attributes:
+      items:
+        range: ParentItem
+        multivalued: true
+        inlined_as_list: true
+""",
+        encoding="utf-8",
+    )
+
+    contract = LinkMLContract(schema_yaml)
+    code = contract.generate_pydantic_code()
+    gen_mod = types.ModuleType("_test_shared_tbl_gen")
+    exec(compile(code, "<shared_tbl_gen>", "exec"), gen_mod.__dict__)
+
+    backend = create_in_memory_backend()
+    factory = LinkMLGraphFactory(
+        schema_paths=[schema_yaml],
+        generated_modules={"shared_table": gen_mod},  # type: ignore[arg-type]
+        project_ontology_grounding=False,
+        compute_embeddings=False,
+    )
+    batch = gen_mod.BatchRoot(
+        items=[
+            gen_mod.ParentItem(
+                item_name="Service Desk",
+                sla=gen_mod.SLACheck(classification="STANDARD"),
+                offshore=gen_mod.LocationCheck(classification="OFFSHORE", hub_country="PHILIPPINES"),
+            )
+        ]
+    )
+    res = factory.ingest_models(backend, batch, context=IngestContext(opportunity_id="alko"))
+    assert res.warnings == []
+
+    df = backend.execute_get_as_df(
+        "MATCH (p:ParentItem)-[:ASSESSED_DIMENSION]->(d:DimAssessment) "
+        "RETURN d.assessment_id AS id, d.name AS name, d.dimension AS dim, "
+        "d.classification AS cls, d.hub_country AS hub ORDER BY d.dimension",
+        union=False,
+    )
+    assert len(df) == 2
+    rows = df.to_dict(orient="records")
+    assert rows[0]["dim"] == "offshore"
+    assert rows[0]["hub"] == "PHILIPPINES"
+    assert rows[0]["name"] == "Service Desk [offshore]"
+    assert rows[1]["dim"] == "sla"
+    assert rows[1]["cls"] == "STANDARD"
+    assert rows[1]["name"] == "Service Desk [sla]"
+

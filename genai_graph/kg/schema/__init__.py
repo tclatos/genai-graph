@@ -29,6 +29,14 @@ from genai_graph.kg.schema.core import (
 from genai_graph.kg.schema.doc_generator import (
     generate_schema_description,
 )
+from genai_graph.kg.schema.kg_annotations_lint import (
+    KG_ANNOTATIONS_SCHEMA_PATH,
+    KgAnnotationIssue,
+    KgAnnotationsLintReport,
+    KgLintSeverity,
+    schema_has_kg_annotations,
+    validate_kg_annotations,
+)
 from genai_graph.kg.schema.registry import (
     GraphRegistry,
     get_graph,
@@ -41,10 +49,14 @@ from genai_graph.kg.schema.resolved import (
 )
 
 __all__ = [
+    "KG_ANNOTATIONS_SCHEMA_PATH",
     "GraphNode",
     "GraphRegistry",
     "GraphRelation",
     "GraphSchema",
+    "KgAnnotationIssue",
+    "KgAnnotationsLintReport",
+    "KgLintSeverity",
     "ResolvedSchema",
     "VectorIndexInfo",
     "_find_embedded_field_for_class",
@@ -61,5 +73,7 @@ __all__ = [
     "get_graph",
     "get_graph_registry",
     "register_graph",
+    "schema_has_kg_annotations",
+    "validate_kg_annotations",
     "validate_schema_coherence",
 ]

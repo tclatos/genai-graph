@@ -84,6 +84,9 @@ Explore graphs interactively, inspect architectural blueprints, and empower auto
 | [design/03_access_control_and_security_trimming.md](design/03_access_control_and_security_trimming.md) | **Design 03: Access Control (ACL)** | Early-binding Cypher query filtering, principal propagation, fail-closed |
 | [design/04_rule_selected_ingest_routing.md](design/04_rule_selected_ingest_routing.md) | **Design 04: Ingest Routing** | Rule-selected YAML workflows, route tables, single-writer fan-in |
 | [design/05_mcp_and_agent_navigation.md](design/05_mcp_and_agent_navigation.md) | **Design 05: MCP 2.0 & Tools** | MCP stdio/SSE servers, navigation tools (`get_document_outline`, `search_sections`) |
+| [design/06_decision_model_navigation.md](design/06_decision_model_navigation.md) | **Design 06: DecisionRAG Navigation** | Decision-model section scoring, budgeted evidence packs, telemetry |
+| [design/07_kg_backend_abstraction.md](design/07_kg_backend_abstraction.md) | **Design 07: Backend Abstraction** | Capability protocols, connection lifecycle, Neo4j DDL/index mapping |
+| [design/08_linkml_metamodels_and_kg_factory.md](design/08_linkml_metamodels_and_kg_factory.md) | **Design 08: LinkML & KG Factory** | `kg_*` metamodel, `LinkMLSchemaCompiler`, `LinkMLGraphFactory`, Diamond ontology alignment, `linkml-map` |
 | [SKILLS.md](SKILLS.md) | **Skills Guide** | 4-tier skills architecture (`runtime`, `development`, `governance`, `vendor`) |
 
 ---

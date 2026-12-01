@@ -1,112 +1,25 @@
-# 
-Implement /home/tcl/prj/genai-graph/docs/studies/BAML_replacemenent_with_LinkML.md
-Notes : 
-0/As the plan is to replace BAML, some genric functions can be  placed in genai-tk
-1/ we can get model capabilities (pdf, ...) through the loaded models.dev database
-2/  Consider using  https://github.com/mangiucugna/json_repair  with its new schema mode and llm.with_structured_output( ...include_raw=True) (async def structured_extract(
-    llm,
-    prompt,
-    model: type[BaseModel],
-):
-    runnable = llm.with_structured_output(
-        model,
-        include_raw=True,
-    )
-
-    result = await runnable.ainvoke(prompt)
-
-    # Fast path
-    if result["parsed"] is not None:
-        return result["parsed"]
-
-    # Recovery path
-    raw_json = extract_json(result["raw"])
-
-    repaired = repair_json(
-        raw_json,
-        schema=model.model_json_schema(),
-        return_objects=True,
-    )
-)
+# Ontologies - LinkML
 
 
+Improve linkml.md with more details on the benefit of LinkML.  Mention paper :  Moxon SAT, et al. "LinkML: an open data modeling framework." GigaScience. 2026;15:giaf152. 
 
 
+Write  a detailed design report in genai-graph about our  LinkML metamodels, how the KG is created,  how LinkMLSchemaCompiler and LinkMLGraphFactory works, ... . Also include details about how the The Meet-in-the-Middle ("Diamond") Architecture is actually implemented, and how that could be improved. Don't mention SNCF Mistral projest - be generic?
 
-# There are many new offerings these days around ontologies, and many discussiion about what this term represents now and its relationship with similar concept (such as semantic layer, data schema, data catalog, ..).
-Write a 3 pages synthesis, with at least 2 parts : 
-
-1]  Presentation of the concept of ontology , how it evolves, what it represents now. Try to have a classification of the different meanings and connection to new concepts like GraphRAG.
-
-I like this post - take it into account: 
-----
-" I’ve found myself between two ontology worlds. On one hand, I’ve been working extensively with Palantir Foundry. On the other, I’m immersed in academic research in formal applied ontology.
-
-If you know both worlds, you’ve likely noticed tensions in how the term ontology is used.
-
-I think Foundry is a great platform, and I enjoy working with it. But I began asking: How does Palantir define an ontology?
-
-Palantir’s documentation offered two definitions and an architectural description:
-
-“An Ontology is a categorization of the world.”
-“An ontology is an artifact which stores ontological resources or entities.”
-An operational layer connecting digital assets to their real-world counterparts.
-
-These help explain Palantir’s approach, but I struggled to find a more detailed definition.
-
-Academic ontology research offers more detailed definitions.
-
-Thomas Gruber described an ontology as “an explicit specification of a conceptualization.”
-
-ISO/IEC 21838-1 defines an ontology in terms of a collection of terms, relational expressions, natural-language definitions, and one or more formal theories capturing their intended interpretations.
-
-Realist approaches, such as BFO, place particular emphasis on accurately representing entities in reality and the relationships among them.
-
-Based on these definitions, I don’t necessarily see two conflicting interpretations, but rather different expectations of what an ontology should be. Palantir’s definitions seem to emphasize categorization and operational functionality, while formal applied ontology places greater emphasis on precise definitions, logical consistency, and the representation of reality.
-
-I think much of the tension between these two worlds stems from these different expectations.
-
-My current thought is that Foundry applies ontological principles to create an operational semantic model. That’s valuable, but it doesn’t necessarily make every Foundry model a formal ontology.
-
-Ultimately, it may be up to the relevant standards organizations and governing bodies to determine which definitions, principles, and requirements are adopted within their respective domains."
-
---
+Also study https://linkml.io/linkml-map/ and see how it could be used / integrated , with the benefits. 
 
 
-
-You can also read :
-https://yearofthegraph.xyz/newsletter/2026/09/meaning-traversal-reasoning-action-the-graph-stack-for-agentic-ai-the-year-of-the-graph-newsletter-vol-32-autumn-2026/#mcetoc_1jrnpo84a9
-https://medium.com/@adnanmasood/from-data-to-decisions-how-knowledge-graphs-are-becoming-the-brain-of-the-modern-enterprise-1c3419375501
-
-and of course, use your knowledge and document you can find. 
+Warnings: 
+Error: No overloads for "__call__" match the provided arguments
+  Argument types: (str, str, list[str] | None, int, int, str, bool)
 
 
-2]  A summary of recent offerings, with short description and how they fit in the classification. You shouls include at least (with an initial classification you should review):
-Ontology / knowledge-oriented
+get_shared_ro_backend  -> in  genai-graph (generic)
+KuzuBackend -> LadybugBackend
+_build_baseline_guidelines -> as rules ?   Nothing to do with Streamlit
 
-Palantir Ontology
-Microsoft Fabric IQ Ontology
-Databricks Genie Ontology
-AWS Context Ontology Accelerator
-NVIDIA Auto Ontology
-ServiceNow Knowledge Graph
-
-Semantic / business-model layer
-
-Google Looker Semantic Layer / LookML
-Salesforce Data 360 Semantic Data Model / Tableau Semantics
-Snowflake Semantic Views
-SAP's semantic/ontology capabilities
-dbt Semantic Layer
-
-Interoperability / standardization
-
-Apache Ossie (incubating), formerly Open Semantic Interchange (OSI)
-
-
-
-
-
+rfq_analyst/ui/streamlit/services/pricing_recalc_service.py  => Why in streamlit
+(and services)
 
 
 # Neo4j 

@@ -121,7 +121,9 @@ def docgraph_build_flow(
     from genai_graph.kg.manager import KgGraphConfig, KgProfileConfig, get_kg_manager
     from genai_graph.orchestration.flows import create_kg_flow
 
-    source_list = [resolve_config_path(sources)] if isinstance(sources, str) else [resolve_config_path(s) for s in sources]
+    source_list = (
+        [resolve_config_path(sources)] if isinstance(sources, str) else [resolve_config_path(s) for s in sources]
+    )
     resolved_md_dir = resolve_config_path(md_output_dir) if md_output_dir else None
     resolved_cache = resolve_config_path(cache_dir) if cache_dir else None
 

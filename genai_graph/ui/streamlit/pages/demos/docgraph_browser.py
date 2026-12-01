@@ -22,7 +22,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import streamlit as st
-from loguru import logger
 from streamlit_tree_select import tree_select
 
 from genai_graph.agent.docgraph_agent import find_docgraph_db_path

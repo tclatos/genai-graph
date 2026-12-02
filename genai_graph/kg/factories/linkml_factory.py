@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -39,7 +39,7 @@ from genai_tk.extra.structured.linkml_contract import (
 )
 from genai_tk.utils.hashing import buffer_digest
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation
 
 from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.embeddings_handler import EmbeddingsHandler
@@ -52,6 +52,7 @@ from genai_graph.kg.ingest.merge import (
     merge_relationships_batch,
 )
 from genai_graph.kg.manager import KgManager
+from genai_graph.kg.reconcile import Reconciler, ReconcilerConfig, run_reconcilers
 from genai_graph.kg.schema.core import GraphNode, GraphRelation, GraphSchema, _normalize_key
 
 # Generic / fallback enum values that should never overwrite a more specific enum value
@@ -155,13 +156,13 @@ class IngestContext(BaseModel):
 
 
 class RecordEnvelope(BaseModel):
-    """Wraps a validated Pydantic root/view instance with explicit schema & context metadata."""
+    """Wraps a validated Pydantic root/view instance (or raw source dict for Stage-2a mapping)."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     key: str
     root_class_name: str
-    instance: BaseModel
+    instance: Annotated[BaseModel | dict[str, Any], SkipValidation]
     context: IngestContext = Field(default_factory=IngestContext)
     content_hash: str = ""
 
@@ -1945,6 +1946,119 @@ def _populate_node_embeddings(
 # ---------------------------------------------------------------------------
 
 
+def remap_view_foreign_keys(
+    plan: CompiledLinkMLPlan,
+    source_dict: dict[str, Any],
+    target_dict: dict[str, Any],
+    root_class_name: str,
+) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+    """Rewrite intra-view foreign keys in *target_dict* when Stage-2a transformation remints node PKs.
+
+    Compares aligned child node slots of *source_dict* and *target_dict* to derive
+    `(table_name, old_pk) -> new_pk`, then updates every non-inlined node relation,
+    reified edge endpoint (`kg_from_slot`, `kg_to_slot`, `kg_dispatch_targets`,
+    `kg_aux_relations`), and view-level `*_id`/`*_ids` reference using the compiled
+    `CompiledLinkMLPlan` metadata.
+    """
+    vr = plan.view_roots.get(root_class_name)
+    if vr is None:
+        return {}, {}
+
+    table_maps: dict[str, dict[str, str]] = {}
+    global_map: dict[str, str] = {}
+
+    for s_name, (child_cls_name, _is_mv) in vr.node_slots.items():
+        nspec = plan.node_specs.get(child_cls_name)
+        if nspec is None:
+            continue
+        pk_col = "id" if (nspec.key_from == "AUTO_ID" or callable(nspec.key_from)) else str(nspec.key_from)
+        src_val = source_dict.get(s_name)
+        tgt_val = target_dict.get(s_name)
+        if isinstance(src_val, list) and isinstance(tgt_val, list):
+            pairs = list(zip(src_val, tgt_val, strict=False))
+        elif isinstance(src_val, dict) and isinstance(tgt_val, dict):
+            pairs = [(src_val, tgt_val)]
+        else:
+            pairs = []
+        for s_item, t_item in pairs:
+            if not isinstance(s_item, dict) or not isinstance(t_item, dict):
+                continue
+            old_pk = s_item.get(pk_col)
+            new_pk = t_item.get(pk_col)
+            if isinstance(old_pk, str) and old_pk and isinstance(new_pk, str) and new_pk:
+                table_maps.setdefault(nspec.table_name, {})[old_pk] = new_pk
+                global_map.setdefault(old_pk, new_pk)
+
+    if not any(old != new for old, new in global_map.items()):
+        return table_maps, global_map
+
+    def _remap_one(val: Any, target_labels: Sequence[str] = ()) -> Any:
+        if not isinstance(val, str) or not val:
+            return val
+        for lbl in target_labels:
+            tmap = table_maps.get(lbl)
+            if tmap and val in tmap:
+                return tmap[val]
+        return global_map.get(val, val)
+
+    def _remap_val(val: Any, target_labels: Sequence[str] = ()) -> Any:
+        if isinstance(val, list):
+            return [_remap_one(x, target_labels) for x in val]
+        return _remap_one(val, target_labels)
+
+    def _remap_edge_item(espec: EdgeClassSpec, e_item: dict[str, Any]) -> None:
+        if espec.from_slot and espec.from_slot in e_item:
+            e_item[espec.from_slot] = _remap_val(e_item[espec.from_slot], espec.from_targets)
+        if espec.to_slot and espec.to_slot in e_item:
+            e_item[espec.to_slot] = _remap_val(e_item[espec.to_slot], espec.to_targets)
+        for d_slot, (d_target, _rel) in espec.dispatch_targets.items():
+            if d_slot in e_item:
+                e_item[d_slot] = _remap_val(e_item[d_slot], [d_target])
+        for aux in espec.aux_relations:
+            if aux.slot_name in e_item:
+                e_item[aux.slot_name] = _remap_val(e_item[aux.slot_name], aux.target_labels)
+
+    for s_name, (child_cls_name, _is_mv) in vr.node_slots.items():
+        nspec = plan.node_specs.get(child_cls_name)
+        if nspec is None:
+            continue
+        pk_col = "id" if (nspec.key_from == "AUTO_ID" or callable(nspec.key_from)) else str(nspec.key_from)
+        tgt_val = target_dict.get(s_name)
+        items = tgt_val if isinstance(tgt_val, list) else ([tgt_val] if isinstance(tgt_val, dict) else [])
+        handled = {sr.slot_name for sr in nspec.slot_relations}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            for sr in nspec.slot_relations:
+                if not sr.inlined and sr.slot_name in item:
+                    item[sr.slot_name] = _remap_val(item[sr.slot_name], sr.target_labels)
+            for edge_slot, edge_cls_name in nspec.inline_edge_slots.items():
+                espec = plan.edge_specs.get(edge_cls_name)
+                raw_edges = item.get(edge_slot)
+                if espec and raw_edges:
+                    for e_it in raw_edges if isinstance(raw_edges, list) else [raw_edges]:
+                        if isinstance(e_it, dict):
+                            _remap_edge_item(espec, e_it)
+            for k, v in list(item.items()):
+                if k not in handled and k != pk_col and k.endswith(("_id", "_ids")):
+                    item[k] = _remap_val(v)
+
+    for s_name, (edge_cls_name, _is_mv) in vr.edge_slots.items():
+        espec = plan.edge_specs.get(edge_cls_name)
+        tgt_val = target_dict.get(s_name)
+        if espec is None or tgt_val is None:
+            continue
+        for e_item in tgt_val if isinstance(tgt_val, list) else [tgt_val]:
+            if isinstance(e_item, dict):
+                _remap_edge_item(espec, e_item)
+
+    for k, v in list(target_dict.items()):
+        if k not in vr.node_slots and k not in vr.edge_slots and k.endswith(("_id", "_ids")):
+            target_dict[k] = _remap_val(v)
+
+    return table_maps, global_map
+
+
 def _compute_file_sha256(path: Path) -> str:
     if not path.exists() or not path.is_file():
         return ""
@@ -1979,8 +2093,16 @@ class LinkMLGraphFactory(KgFactory):
     dangling_reference_policy: Literal["warn", "error", "create_unresolved", "ignore"] = "warn"
     compute_embeddings: bool = True
 
+    # 4. Pluggable Stage-4 reconcilers (declarative configs or ready instances)
+    reconcilers: list[ReconcilerConfig | Reconciler] = Field(default_factory=list)
+
+    # 5. Spec-driven Stage-2a transformation of legacy payloads (linkml-map):
+    #    source root class name -> transformation spec YAML path
+    transform_specs: dict[str, str | Path] = Field(default_factory=dict)
+
     _compiled_plan: CompiledLinkMLPlan | None = None
     _discovered_files: list[Path] | None = None
+    _transformers: dict[str, Any] | None = None
 
     @property
     def name(self) -> str:
@@ -2017,6 +2139,162 @@ class LinkMLGraphFactory(KgFactory):
     # Stage Hooks (Overridable in Domain Subclasses)
     # ------------------------------------------------------------------
 
+    def _get_transformer_for_source(self, source_class_name: str) -> Any | None:
+        """Load and cache the `ObjectTransformer` registered for *source_class_name*."""
+        spec_ref = self.transform_specs.get(source_class_name)
+        if spec_ref is None:
+            return None
+
+        from genai_tk.config_mgmt.file_patterns import resolve_config_path
+        from genai_tk.extra.structured.linkml_map_adapter import build_object_transformer
+
+        spec_path = Path(resolve_config_path(str(spec_ref)))
+        if self._transformers is None:
+            self._transformers = {}
+        transformer = self._transformers.get(str(spec_path))
+        if transformer is None:
+            transformer = build_object_transformer(spec_path)
+            self._transformers[str(spec_path)] = transformer
+        return transformer
+
+    def _match_transform_source_class(self, payload: dict[str, Any]) -> str | None:
+        """Match a raw dict payload against configured `transform_specs` source schemas."""
+        if not self.transform_specs:
+            return None
+        explicit = payload.get("_root_class") or payload.get("root_class")
+        if explicit and str(explicit) in self.transform_specs:
+            return str(explicit)
+
+        payload_keys = {k for k in payload if k not in ("_root_class", "root_class")}
+        if not payload_keys:
+            return None
+
+        # Never hijack payloads that already match a compiled canonical view root cleanly
+        plan = self.get_compiled_plan()
+        for vr in plan.view_roots.values():
+            vr_fields = set(vr.pydantic_class.model_fields.keys())
+            if payload_keys and payload_keys <= vr_fields:
+                return None
+
+        candidates: list[tuple[int, int, str]] = []
+        for src_cls in self.transform_specs:
+            try:
+                transformer = self._get_transformer_for_source(src_cls)
+            except Exception:
+                continue
+            sv = getattr(transformer, "source_schemaview", None) if transformer is not None else None
+            if sv is None or src_cls not in sv.all_classes():
+                continue
+            src_slots = {s.name for s in sv.class_induced_slots(src_cls)}
+            overlap = len(payload_keys & src_slots)
+            unknown = len(payload_keys - src_slots)
+            if overlap > 0 and unknown == 0:
+                candidates.append((overlap, -len(src_slots), src_cls))
+
+        if not candidates:
+            return None
+        candidates.sort(reverse=True)
+        return candidates[0][2]
+
+    def get_transform_functions(
+        self,
+        envelope: RecordEnvelope,
+        raw_source: dict[str, Any],
+    ) -> dict[str, Callable[..., Any]]:
+        """Return safe extension functions bound into `ObjectTransformer` expressions.
+
+        Defaults to ``{"ctx": envelope.context.get_value}``. Domain factories can
+        override or extend ``ctx`` to expose scope-aware helper operations while
+        preserving static ``cli linkml map-check --strict`` compatibility.
+        """
+        return {"ctx": envelope.context.get_value}
+
+    def apply_transform_spec(self, envelope: RecordEnvelope, warnings: list[str]) -> RecordEnvelope | None:
+        """Stage 2a Hook: transform payloads into canonical view roots via linkml-map.
+
+        Looks up ``transform_specs`` by the envelope's root class name. Accepts both
+        pre-instantiated Pydantic ``BaseModel`` instances and raw JSON/YAML ``dict``
+        payloads matched against ``transform_specs`` source schemas, and automatically
+        rewrites intra-view foreign keys via ``remap_view_foreign_keys`` whenever
+        entity primary keys change during transformation.
+        """
+        if envelope.root_class_name not in self.transform_specs:
+            return envelope
+
+        try:
+            transformer = self._get_transformer_for_source(envelope.root_class_name)
+        except Exception as exc:
+            warnings.append(
+                f"[transform] {envelope.key}: failed to load spec for '{envelope.root_class_name}' ({exc}); "
+                "keeping original envelope"
+            )
+            return envelope
+        if transformer is None:
+            return envelope
+
+        raw_source = (
+            envelope.instance.model_dump(mode="json")
+            if isinstance(envelope.instance, BaseModel)
+            else dict(envelope.instance)
+        )
+        raw_source.pop("_root_class", None)
+        transformer.extension_functions = self.get_transform_functions(envelope, raw_source)
+        try:
+            target_name = self._infer_transform_target(transformer, envelope.root_class_name)
+            target_dict = transformer.map_object(
+                raw_source,
+                source_type=envelope.root_class_name,
+                target_type=target_name,
+            )
+        except Exception as exc:
+            warnings.append(
+                f"[transform] {envelope.key}: {envelope.root_class_name} transformation failed ({exc}); "
+                "keeping original envelope"
+            )
+            return envelope
+
+        if target_dict is None:
+            warnings.append(f"[transform] {envelope.key}: record filtered out by spec filter_rows")
+            return None
+
+        plan = self.get_compiled_plan()
+        view_root = plan.view_roots.get(target_name)
+        if view_root is None:
+            warnings.append(
+                f"[transform] target '{target_name}' is not a compiled view root; keeping original envelope"
+            )
+            return envelope
+
+        if isinstance(target_dict, dict):
+            remap_view_foreign_keys(plan, raw_source, target_dict, target_name)
+
+        try:
+            instance = view_root.pydantic_class.model_validate(target_dict)
+        except Exception as exc:
+            warnings.append(
+                f"[transform] {envelope.key}: '{target_name}' validation failed ({exc}); keeping original envelope"
+            )
+            return envelope
+
+        return RecordEnvelope(
+            key=envelope.key,
+            root_class_name=target_name,
+            instance=instance,
+            context=envelope.context,
+            content_hash=envelope.content_hash,
+        )
+
+    def _infer_transform_target(self, transformer: Any, source_type: str) -> str:
+        """Pick the target class a spec derives from *source_type*."""
+        derivations = list(transformer.specification.class_derivations)
+        matching = [cd for cd in derivations if str(cd.populated_from or cd.name) == source_type]
+        if len(matching) == 1:
+            return str(matching[0].name)
+        if not matching and len(derivations) == 1:
+            return str(derivations[0].name)
+        names = [str(cd.name) for cd in derivations]
+        raise ValueError(f"cannot infer a single target class for '{source_type}' among derivations {names}")
+
     def normalize_envelope(self, envelope: RecordEnvelope) -> RecordEnvelope:
         """Stage 2a Hook: deterministic pre-ingest normalization (e.g. canonical identity alignment)."""
         return envelope
@@ -2026,7 +2304,15 @@ class LinkMLGraphFactory(KgFactory):
         return None
 
     def reconcile_graph(self, backend: KgBackend, result: LinkMLIngestResult) -> dict[str, Any]:
-        """Stage 4 Hook: cross-document reconciliation & Tier-3 ontological Cypher checks."""
+        """Stage 4: run configured reconcilers, then the domain `reconcile_graph_extra` hook."""
+        metrics = run_reconcilers(self.reconcilers, backend, result)
+        extra = self.reconcile_graph_extra(backend, result)
+        if extra:
+            metrics.update(extra)
+        return metrics
+
+    def reconcile_graph_extra(self, backend: KgBackend, result: LinkMLIngestResult) -> dict[str, Any]:
+        """Stage 4 Hook: domain-specific reconciliation after configured reconcilers (e.g. Tier-3 checks)."""
         return {}
 
     # ------------------------------------------------------------------
@@ -2153,11 +2439,19 @@ class LinkMLGraphFactory(KgFactory):
             text = file_path.read_text(encoding="utf-8")
             raw = yaml.safe_load(text) if file_path.suffix.lower() in (".yaml", ".yml") else json.loads(text)
             raw = self.preprocess_raw_payload(raw, file_path=file_path)
+            inst: BaseModel | dict[str, Any]
             if isinstance(raw, BaseModel):
-                model = raw
+                inst = raw
+                root_cls_name = type(raw).__name__
             elif isinstance(raw, dict):
-                cls = self._resolve_root_class_for_payload(raw, file_path=file_path)
-                model = cls.model_validate(raw)
+                src_cls = self._match_transform_source_class(raw)
+                if src_cls is not None:
+                    inst = raw
+                    root_cls_name = src_cls
+                else:
+                    cls = self._resolve_root_class_for_payload(raw, file_path=file_path)
+                    inst = cls.model_validate(raw)
+                    root_cls_name = cls.__name__
             else:
                 return None
 
@@ -2166,8 +2460,8 @@ class LinkMLGraphFactory(KgFactory):
             )
             return RecordEnvelope(
                 key=str(file_path),
-                root_class_name=type(model).__name__,
-                instance=model,
+                root_class_name=root_cls_name,
+                instance=inst,
                 context=eff_ctx,
                 content_hash=_compute_file_sha256(file_path),
             )
@@ -2177,7 +2471,14 @@ class LinkMLGraphFactory(KgFactory):
 
     def get_struct_data_by_key(self, key: str) -> BaseModel | None:
         env = self.load_envelope_from_file(Path(key))
-        return env.instance if env is not None else None
+        if env is None:
+            return None
+        if isinstance(env.instance, dict):
+            transformed = self.apply_transform_spec(env, [])
+            if transformed is not None and isinstance(transformed.instance, BaseModel):
+                return transformed.instance
+            return None
+        return env.instance
 
     def wrap_models(
         self,
@@ -2196,17 +2497,25 @@ class LinkMLGraphFactory(KgFactory):
                 envelopes.append(item)
                 continue
             raw = self.preprocess_raw_payload(item)
+            inst: BaseModel | dict[str, Any]
             if isinstance(raw, BaseModel):
                 inst = raw
+                root_cls_name = type(inst).__name__
             elif isinstance(raw, dict):
-                cls = self._resolve_root_class_for_payload(raw)
-                inst = cls.model_validate(raw)
+                src_cls = self._match_transform_source_class(raw)
+                if src_cls is not None:
+                    inst = raw
+                    root_cls_name = src_cls
+                else:
+                    cls = self._resolve_root_class_for_payload(raw)
+                    inst = cls.model_validate(raw)
+                    root_cls_name = cls.__name__
             else:
                 raise TypeError(f"Unsupported model item type: {type(item)}")
             envelopes.append(
                 RecordEnvelope(
-                    key=base_ctx.source_key or f"mem_{type(inst).__name__}_{idx}",
-                    root_class_name=type(inst).__name__,
+                    key=base_ctx.source_key or f"mem_{root_cls_name}_{idx}",
+                    root_class_name=root_cls_name,
                     instance=inst,
                     context=base_ctx,
                 )
@@ -2230,7 +2539,10 @@ class LinkMLGraphFactory(KgFactory):
         warnings_out: list[str] = []
 
         for env in envelopes:
-            norm_env = self.normalize_envelope(env)
+            transformed = self.apply_transform_spec(env, warnings_out)
+            if transformed is None:
+                continue
+            norm_env = self.normalize_envelope(transformed)
             val_report = self.validate_envelope(norm_env)
             if val_report is not None:
                 validation_reports.append(val_report)
@@ -2333,6 +2645,30 @@ class LinkMLGraphFactory(KgFactory):
     # Content-Addressed Fingerprinting & Parquet Cache
     # ------------------------------------------------------------------
 
+    def _transform_spec_hashes(self) -> list[tuple[str, str]]:
+        """Hash transform specs and their referenced source/target schemas for cache invalidation."""
+        from genai_tk.config_mgmt.file_patterns import resolve_config_path
+
+        entries: list[tuple[str, str]] = []
+        for name, ref in sorted(self.transform_specs.items()):
+            spec_path = Path(resolve_config_path(str(ref)))
+            if not spec_path.exists():
+                continue
+            entries.append((f"{name}:spec", _compute_file_sha256(spec_path)))
+            try:
+                raw = yaml.safe_load(spec_path.read_text(encoding="utf-8")) or {}
+            except Exception:
+                continue
+            for field in ("source_schema", "target_schema"):
+                loc = raw.get(field)
+                if isinstance(loc, dict):
+                    loc = loc.get("source_file") or loc.get("name")
+                if isinstance(loc, str) and "://" not in loc:
+                    schema_path = spec_path.parent / loc
+                    if schema_path.exists():
+                        entries.append((f"{name}:{field}", _compute_file_sha256(schema_path)))
+        return entries
+
     def config_fingerprint(self) -> str:
         plan = self.get_compiled_plan()
         file_hashes = sorted((p.name, _compute_file_sha256(p)) for p in self.get_all_file_paths())
@@ -2342,6 +2678,7 @@ class LinkMLGraphFactory(KgFactory):
             "root_classes": self.root_classes,
             "project_ontology_grounding": self.project_ontology_grounding,
             "file_hashes": file_hashes,
+            "transform_specs": self._transform_spec_hashes(),
         }
         return buffer_digest(json.dumps(payload, sort_keys=True).encode("utf-8"))
 
@@ -2363,6 +2700,8 @@ class LinkMLGraphFactory(KgFactory):
 
         plan = self.get_compiled_plan()
         if manifest.get("closure_hashes") != plan.closure_hashes:
+            return False
+        if manifest.get("transform_specs", []) != [list(x) for x in self._transform_spec_hashes()]:
             return False
 
         all_sources = [p for p in (source_paths or ([source_path] if source_path else [])) if p and p.exists()]
@@ -2439,6 +2778,7 @@ class LinkMLGraphFactory(KgFactory):
         plan = self.get_compiled_plan()
         manifest = {
             "closure_hashes": plan.closure_hashes,
+            "transform_specs": [list(x) for x in self._transform_spec_hashes()],
             "source_files": [p.name for p in all_sources],
             "source_hashes": {p.name: _compute_file_sha256(p) for p in all_sources},
             "json_files": [p.name for p in all_jsons],

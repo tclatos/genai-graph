@@ -36,8 +36,8 @@ This folder organizes skills for agents working on the **genai-graph** library o
 | Skill | Closest docs | Primary code/config | Complements (genai-tk) |
 |---|---|---|---|
 | `benchmark-framework` | `docs/benchmark_framework.md` | `genai_graph/bench/`, `genai_graph/core/commands_bench.py` | `evaluation-testing` |
-| `kg-schema` | `docs/design/01_knowledge_graph_architecture.md`, `docs/graph-definition-guide.md` | `genai_graph/kg/schema/` | `core-models` |
-| `kg-factories` | `docs/graph-authoring-patterns.md`, `docs/graph_construction.md` | `genai_graph/kg/factories/` | `baml-structured-extraction` |
+| `kg-schema` | `docs/design/08_linkml_metamodels_and_kg_factory.md`, `docs/design/01_knowledge_graph_architecture.md`, `docs/graph-definition-guide.md` | `genai_graph/kg/schema/` | `linkml-schema-authoring`, `core-models` |
+| `kg-factories` | `docs/design/08_linkml_metamodels_and_kg_factory.md`, `docs/graph-authoring-patterns.md`, `docs/graph_construction.md` | `genai_graph/kg/factories/`, `genai_graph/kg/reconcile/` | `linkml-structured-extraction` |
 | `kg-ingest` | `docs/design/04_rule_selected_ingest_routing.md`, `docs/graph_construction.md` | `genai_graph/kg/ingest/`, `genai_graph/kg/backend.py` | `core-models` |
 | `kg-neo4j-import` | `docs/graph-authoring-patterns.md` (Pattern 3) | `genai_graph/neo4j_import/` | — |
 | `kg-workflows` | `docs/design/04_rule_selected_ingest_routing.md`, `docs/workflows.md` | `genai_graph/orchestration/` | `workflow-engine` |

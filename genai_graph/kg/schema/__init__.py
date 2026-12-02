@@ -29,6 +29,10 @@ from genai_graph.kg.schema.core import (
 from genai_graph.kg.schema.doc_generator import (
     generate_schema_description,
 )
+from genai_graph.kg.schema.epistemic import (
+    EPISTEMIC_SCHEMA_PATH,
+    epistemic_schema_path,
+)
 from genai_graph.kg.schema.kg_annotations_lint import (
     KG_ANNOTATIONS_SCHEMA_PATH,
     KgAnnotationIssue,
@@ -49,6 +53,7 @@ from genai_graph.kg.schema.resolved import (
 )
 
 __all__ = [
+    "EPISTEMIC_SCHEMA_PATH",
     "KG_ANNOTATIONS_SCHEMA_PATH",
     "GraphNode",
     "GraphRegistry",
@@ -68,6 +73,7 @@ __all__ = [
     "compute_excluded_fields",
     "deduce_node_field_paths",
     "deduce_relation_field_paths",
+    "epistemic_schema_path",
     "find_embedded_field_for_class",
     "generate_schema_description",
     "get_graph",

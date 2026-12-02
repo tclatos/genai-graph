@@ -259,36 +259,39 @@ flowchart TD
 sequenceDiagram
     participant Src as Input Source (Memory / JSON / YAML)
     participant F as LinkMLGraphFactory
-    participant V as Stage 2 Hooks (Normalize & Validate)
+    participant V as Stage 2 Hooks (linkml-map, Normalize & Validate)
     participant E as Stage 3a: extract_graph_data_v2
     participant DB as Stage 3b: Ladybug DB (Arrow LOAD FROM)
-    participant R as Stage 4: reconcile_graph
+    participant R as Stage 4: Reconcilers & Tier-3 Cypher
 
-    Src->>F: RecordEnvelope(instance, root_class_name, IngestContext)
-    F->>V: normalize_envelope(env) -> canonical IDs
+    Src->>F: RecordEnvelope(instance_or_dict, root_class_name, IngestContext)
+    F->>V: apply_transform_spec(env) -> linkml-map + remap_view_foreign_keys
+    F->>V: normalize_envelope(env) -> post-map edge/epistemic IDs
     F->>V: validate_envelope(env) -> Tier-2 deterministic report
     F->>E: extract_envelopes(envelopes, CompiledLinkMLPlan, backend)
     E->>DB: Batch PK lookups (_query_existing_db_keys & prefer_specific_enum)
     E-->>F: NodeDataCollection + list[RelationshipRecord] + warnings
     F->>DB: merge_nodes_batch (LOAD FROM arrow_table MERGE)
     F->>DB: merge_relationships_batch (Chunked 2,000-row Arrow LOAD FROM MERGE SET)
-    F->>R: reconcile_graph(backend, result) -> Stage 4 cross-doc resolution & Tier-3 Cypher
+    F->>R: reconcile_graph(backend, result) -> RegistryReconciler, ConceptGrounder, extra hook
     R-->>F: reconciliation_metrics
 ```
 
 ### Stage 1 — Pluggable Envelope Acquisition & Deterministic Routing
 Inputs are wrapped in `RecordEnvelope(key, root_class_name, instance, context=IngestContext(...), content_hash)`:
-- **In-Memory Batches (`ingest_models`):** Prefect tasks and interactive services pass validated Pydantic models + `IngestContext(opportunity_id=..., site_nom=...)` directly with zero disk I/O.
+- **In-Memory Batches (`ingest_models`):** Prefect tasks and interactive services pass validated Pydantic models—or raw JSON/YAML `dict`s matched to `transform_specs`—plus `IngestContext(opportunity_id=..., site_nom=...)` directly with zero disk I/O.
 - **Directory & Catalog Discovery (`ingest_into_backend`):** Scans flat or nested `.json`/`.yaml` directories without locking projects into `<RootClassName>/*.json` folder names. When a schema defines multiple `view_root` classes, `_resolve_root_class_for_payload()` routes each file deterministically via:
   1. Single-root fast path,
   2. Explicit `_root_class` or `extraction_manifest.json` entry,
-  3. Declared `kg_discriminator_path` + `kg_discriminator_values`, or
-  4. Strict Pydantic validation against declared view roots.
+  3. Declared `kg_discriminator_path` + `kg_discriminator_values`,
+  4. `transform_specs` source-schema slot matching (allowing raw legacy JSON/YAML files to enter Stage 2a without generated source Pydantic classes), or
+  5. Strict Pydantic validation against declared view roots.
 
-### Stage 2 — Pre-Ingest Normalization & Tier-2 Deterministic Validation
-Before any database write occurs, two overridable hooks execute per `RecordEnvelope`:
-- **`normalize_envelope(envelope)`:** Synthesizes canonical, scope-prefixed business keys (preventing numeric ID collisions across sites or deals) and normalizes surface formatting.
-- **`validate_envelope(envelope)`:** Runs pure-Python **Tier-2 intra-document validation**—checking rules that JSON Schema / Pydantic cannot express, such as internal foreign-key existence (`REF_NOT_FOUND`), XOR mutual exclusion across optional slots, acyclic composition graphs (DFS cycle detection), and domain state invariants.
+### Stage 2 — Declarative `linkml-map` Transformation, Normalization & Tier-2 Validation
+Before any database write occurs, three sequential steps execute per `RecordEnvelope`:
+- **Stage 2a-1 (`apply_transform_spec`):** When `transform_specs` registers a `TransformationSpecification` for `envelope.root_class_name`, `LinkMLGraphFactory` transforms the payload via `linkml-map`'s `ObjectTransformer` (exposing `IngestContext` and domain helpers via `get_transform_functions()` as `ctx(...)`), automatically rewrites intra-view foreign keys via `remap_view_foreign_keys()` whenever node primary keys are reminted, and validates the output against the target `view_root` Pydantic model.
+- **Stage 2a-2 (`normalize_envelope`):** Optional Python hook for post-map adjustments that depend on multi-item indexing or cross-list promotion (e.g., deterministic edge IDs or promoting untyped references).
+- **Stage 2b (`validate_envelope`):** Runs pure-Python **Tier-2 intra-document validation**—checking rules that JSON Schema / Pydantic cannot express, such as internal foreign-key existence (`REF_NOT_FOUND`), XOR mutual exclusion across optional slots, acyclic composition graphs (DFS cycle detection), and domain state invariants.
 
 ### Stage 3 — `extract_graph_data_v2()` & High-Throughput PyArrow `LOAD FROM` Merge
 
@@ -318,10 +321,11 @@ Before any database write occurs, two overridable hooks execute per `RecordEnvel
 6. **Content-Addressed Fingerprinting & Parquet Bundle Cache:**
    `compute_source_fingerprint()` hashes `(factory_class, closure_hashes, per_file_sha256)`. Unchanged bundles bypass LLM/extraction work and reload pre-merged Arrow tables directly from Parquet.
 
-### Stage 4 — Cross-Document Reconciliation & Tier-3 Graph Coherence
-Once all views are merged into Ladybug, `reconcile_graph(backend, result)` executes cross-document reasoning that no single-document extractor can perform:
-- **Deterministic Entity Resolution:** Matches `UnresolvedElement` labels harvested from visual schematics against authoritative registry/catalog nodes ingested from tabular schedules, creating explicit `RESOLVED_AS` (exact unique match) or `CANDIDATE_RESOLUTION` (ambiguous/multi-match) edges at **zero LLM cost**.
-- **Tier-3 Cypher Ontological Checks:** Runs graph-wide Cypher queries detecting cross-view contradictions (e.g., an asset linked to conflicting parent zones across two documents, or a control route referencing an equipment subtype incompatible with its role).
+### Stage 4 — Cross-Document Reconciliation, Concept Grounding & Tier-3 Graph Coherence
+Once all views are merged into Ladybug, `reconcile_graph(backend, result)` executes configured `Reconciler`s (`genai_graph.kg.reconcile`) in order, followed by the domain `reconcile_graph_extra()` hook:
+- **`RegistryReconciler` (Deterministic Entity Resolution):** Matches unresolved observation nodes (e.g., `UnresolvedObservation` from `epistemic.yaml` or domain equivalents) against authoritative registry/catalog tables using case-, accent-, and punctuation-normalized matching across scalar and multivalued (`STRING[]`) fields (with optional `observation_where` / `registry_where` Cypher filters), creating explicit `RESOLVED_AS` (unique match) or `CANDIDATE_RESOLUTION` (ambiguous/multi-match) edges at **zero LLM cost**.
+- **`ConceptGrounder` (3-Tier Taxonomy Grounding):** Grounds free-text mentions against a reference LinkML taxonomy via (1) normalized exact alias lookup (`ALIAS_EXACT`), (2) vector cosine top-$K$ retrieval, and (3) `rapidfuzz` lexical fallback (`WRatio`), writing `_ontology_curie` / `grounding_score` on grounded nodes and `CANDIDATE_CONCEPT` edges toward `GroundedConcept` nodes for human review.
+- **Tier-3 Cypher Ontological Checks (`reconcile_graph_extra`):** Runs domain-specific graph-wide Cypher queries detecting cross-view contradictions (e.g., an asset linked to conflicting parent zones across two documents, or a control route referencing an equipment subtype incompatible with its role).
 
 ---
 
@@ -347,35 +351,27 @@ flowchart TD
     TOP -->|"2. Semantic diff & prompt curation"| RIGHT
     LEFT -->|"3. Stage 1-3 LinkMLGraphFactory"| CENTER
     RIGHT -->|"4. Formal URI & counterpart grounding"| CENTER
-    TOP -.->|"Design-time oracle & future SHACL/RDF export"| CENTER
+    TOP -.->|"Design-time oracle, check-alignment & ConceptGrounder"| CENTER
 ```
 
-### 5.2 How the Diamond Architecture Is Implemented Today
+### 5.2 Core Mechanisms of the Diamond Architecture
 
-1. **Reference Standard Compilation (Top Apex):**
-   External OWL ontologies and XML Schemas (XSD) are converted offline into a normalized, read-only LinkML reference schema (often 500–1,000+ classes). This artifact is **never** sent to an LLM; it serves as a machine-queryable dictionary during schema design and validation.
+1. **Reference Standard Compilation & CURIE Alignment Gate (Top Apex → Right Edge):**
+   External OWL ontologies and XML Schemas (XSD) are converted offline into a normalized, read-only LinkML reference schema (often 500–1,000+ classes). This artifact is **never** sent to an LLM; instead, it serves as:
+   - A design-time dictionary during schema authoring,
+   - A CI alignment authority via **`cli linkml check-alignment <app_schema.yaml> --reference <standard.yaml>`** (and `--reference/-r` on `cli linkml check` / `validate`), which verifies every `class_uri`, `slot_uri`, `*_mappings`, enum `meaning`, and `ontology_counterpart` CURIE—catching unknown targets (with fuzzy suggestions), undeclared or sibling-namespace prefixes (`KG_ALIGN_PREFIX_MISMATCH`), deprecated targets, and `class_uri`↔`slot` kind mismatches (`KG_ALIGN_KIND_MISMATCH`), and
+   - A runtime lookup taxonomy for `ConceptGrounder`.
 2. **Bilateral "Semantic Diff" & Prompt Feedback (Right Edge → Left Edge):**
    Comparing initial bottom-up document views against the reference ontology systematically uncovers four alignment patterns:
    - **Direct / Close Anchors:** Mapped via `exact_mappings` / `close_mappings` and enum `meaning` CURIEs.
    - **False Friends (Homonym Traps):** Prevents mapping superficially similar terms with incompatible meanings (e.g., a commercial *Schedule Path* vs. a safety-critical *Interlocking Route*, or a *Crossing Barrier* vs. an *Electrical Isolation Zone*).
-   - **Physical vs. Functional Counterpart Duality:** Many engineering standards split an asset into a *physical infrastructure entity* (drawn on CAD/schematics) and a *functional control entity* (referenced in switching/interlocking logic). Our metamodel unifies them under a canonical site-scoped node for seamless Cypher traversal while recording both standard roles via `meaning` + `ontology_counterpart`!
+   - **Physical vs. Functional Counterpart Duality:** Many engineering standards split an asset into a *physical infrastructure entity* (drawn on CAD/schematics) and a *functional control entity* (referenced in switching/interlocking logic). Our metamodel unifies them under a canonical site-scoped node for seamless Cypher traversal while recording both standard roles via `meaning` + `ontology_counterpart`.
    - **Explicit Local Extension Profile:** Concepts specific to an organization, jurisdiction, or regulatory regime where the international standard is silent receive first-class URIs under the project's own namespace rather than being shoehorned into inappropriate standard classes.
-3. **Wave-Ordered Multi-View Ingestion & Glossary Feedback:**
-   Orchestration flows execute **Wave 1 (Authoritative Tabular Registries & Catalogs)** before **Wave 2 (Visual Schematics & Narrative Documents)**, injecting Wave 1's verified entity inventory as a compact prompt variable into Wave 2 extractions, followed by Stage 4 deterministic reconciliation in Ladybug.
-
-### 5.3 Current Limitations of Our Diamond Implementation & How to Improve It
-
-While the architecture is proven in production, five targeted improvements will make it fully general and turnkey across any new domain:
-
-| # | Current Implementation Gap | Proposed Architectural Improvement |
-|---|---|---|
-| **1** | **Unverified External CURIE Targets:** `kg_annotations_lint.py` validates internal `kg_*` graph targets, but does not yet verify that `exact_mappings: [cim:Breaker]` or `meaning: fhir:Observation` actually exist in the reference ontology file. | **Add `cli linkml check-alignment <app_schema.yaml> --reference <standard.yaml>`:** Cross-check every `class_uri`, `slot_uri`, `*_mappings`, and enum `meaning` CURIE against the compiled reference `SchemaView`, flagging typos, deprecated standard classes, and domain/range mismatches in CI. |
-| **2** | **Imperative Python Hooks for Structural Reshaping:** Simple DTO-to-table projections (`kg_table` + `kg_key_template`) are declarative, but complex structural mappings (splitting one flat row into multiple domain nodes, unit conversions, or enum recoding) still live in Python `normalize_envelope()` overrides. | **Integrate `linkml-map` (`ObjectTransformer`) as Declarative Stage 2a** (detailed in Section 7 below), replacing custom Python normalization code with validated YAML `TransformationSpecification` files. |
-| **3** | **Project-Specific Epistemic Reconciliation Code:** Each domain project currently defines its own `UnresolvedElement` class and Stage 4 `reconcile_graph()` Cypher queries. | **Standardize a Built-In Epistemic Mixin & Reconciler in `genai-graph`:** Provide a reusable `epistemic.yaml` LinkML import (`SourceArtifact`, `UnresolvedObservation`, `ResolutionEdge`) and a configurable `RegistryReconciler` stage in `LinkMLGraphFactory`. |
-| **4** | **Static Enum Ceiling (~50–80 Permissible Values):** Static LinkML enums work well up to ~50 values, but binding directly to a 5,000-concept clinical or industrial taxonomy overflows prompt glossaries and constrained-decoding grammars. | **Two-Stage Retrieval-Grounded Dynamic Enums:** Pair LinkML `reachable_from` dynamic enum specifications with `EmbeddingsStore` / BM25 candidate retrieval—fetching top-$K$ ($K \le 15$) standard concepts per mention and dynamically synthesizing a `Literal[...]` Pydantic constraint at extraction time. |
-| **5** | **One-Way Grounding (Into Ladybug Only):** Domain nodes carry `_ontology_curie` and `_ontology_uri` inside Ladybug, but exporting them back to standard RDF/Turtle, JSON-LD, or industry XML requires custom scripts. | **Generic JSON-LD / RDF / SHACL Export Bridge (`cli graph export-rdf`):** Use `SchemaView` mappings + `_ontology_uri` columns to serialize any Ladybug subgraph into JSON-LD or Turtle and validate it with LinkML's `ShaclGenerator` (`pyshacl`) for external digital-thread exchange. |
-
----
+3. **Declarative Model Translation via `linkml-map` (Left Edge → Center):**
+   Instead of writing imperative Python adapters to align primary keys, convert units, or recode source vocabularies across views, `LinkMLGraphFactory.transform_specs` runs statically validated `linkml-map` YAML specifications (`cli linkml map-check --strict`) at Stage 2a, paired with `remap_view_foreign_keys()` to keep intra-document foreign keys consistent (detailed in Section 7).
+4. **Standardized Epistemic Layer & Wave-Ordered Reconciliation (Bottom → Center):**
+   - **Reusable Epistemic Mixin (`genai_graph/kg/schema/epistemic.yaml`):** Provides `SourceArtifact`, `UnresolvedObservation`, `ResolvedAs`, `CandidateResolution`, `GroundedConcept`, and `CandidateConcept` (`ontology_layer: epistemic`) so observation uncertainty and provenance stay cleanly separated from domain assertions.
+   - **Wave-Ordered Ingestion & Glossary Feedback:** Orchestration flows execute **Wave 1 (Authoritative Tabular Registries & Catalogs)** before **Wave 2 (Visual Schematics & Narrative Documents)**, injecting Wave 1's verified entity inventory as a compact prompt variable into Wave 2 extractions, followed by Stage 4 `RegistryReconciler` and `ConceptGrounder` execution in Ladybug.
 
 ## 6. Candid Evaluation: Benefits and Limitations of LinkML
 
@@ -396,127 +392,192 @@ While the architecture is proven in production, five targeted improvements will 
 
 ---
 
-## 7. Study & Integration Blueprint: `linkml-map` (`https://linkml.io/linkml-map/`)
+## 7. `linkml-map` in the Diamond Architecture: Benefits, Mechanics & Examples
 
-### 7.1 What `linkml-map` Is and How Its Metamodel Works
+### 7.1 What `linkml-map` Is and Why It Matters
 
-[**LinkML-Map**](https://linkml.io/linkml-map/) (`linkml-map` package, schema `https://w3id.org/linkml/transformer`) is the official declarative data-transformation and schema-profiling engine in the LinkML ecosystem. Its core artifact is a YAML **`TransformationSpecification`** that maps instances of a **Source LinkML Schema** into instances of a **Target LinkML Schema**:
+[**LinkML-Map**](https://linkml.io/linkml-map/) (`linkml-map` package, schema `https://w3id.org/linkml/transformer`) is the official declarative data-transformation and schema-profiling engine in the LinkML ecosystem. Its core artifact is a YAML **`TransformationSpecification`** mapping instances of a **Source LinkML Schema** into instances of a **Target LinkML Schema**:
 
-- **`class_derivations` (`ClassDerivation`):** Declares how each target class is populated (`populated_from: SourceClass`), supports multi-table **`joins`** (`source_key` / `lookup_key`), and controls bulk structural copying via **`copy_directives`**.
+- **`class_derivations` (`ClassDerivation`):** Declares how each target class is populated (`populated_from: SourceClass`), supports multi-table **`joins`** (`source_key` / `lookup_key`), row filtering (`filter_rows`), and bulk structural copying via **`copy_directives`** (`copy_all`, `include`, `exclude`).
 - **`slot_derivations` (`SlotDerivation` — scoped inside each `ClassDerivation`):**
   - **Direct & Dot-Path Mapping:** `populated_from: source_slot` or reference traversal (`populated_from: org_id.name`).
-  - **Safe Python Expressions (`expr`):** Evaluated in a sandboxed `asteval` interpreter (e.g., `expr: "'{site_code}_EQ_' + str(raw_id).strip()"` or `expr: "monthly_qty * 12"`), plus constant injection (`value:`).
+  - **Safe Python Expressions (`expr`):** Evaluated in `linkml-map` 0.6's restricted `simpleeval` engine (`EvalWithCompoundTypes` with SQL-style `None` propagation, `coalesce`, `case`, `slugify`, `upper`/`lower`, `contains`, `slot('prev_slot')`, and custom `extension_functions` such as `ctx(...)`), plus constant injection (`value:`).
   - **Dimensional Unit Conversion (`unit_conversion`):** Automatic UCUM/SI conversion via `pint` (`target_unit: MW` from `kW`).
-  - **Stringification & Delimited Lists (`stringification`):** Splits/joins pipe- or comma-delimited tabular strings into multivalued lists (`delimiter: '|'`), or serializes nested objects.
-  - **Nested `object_derivations` & `value_mappings`:** Reshapes nested sub-objects inline and applies precedence-ordered lookup tables.
+  - **Stringification & Delimited Lists (`stringification`):** Splits/joins delimited tabular strings into multivalued lists (`delimiter: ','`), or serializes nested objects.
+  - **Nested `class_derivations` & `value_mappings`:** Reshapes nested objects inline and applies lookup tables.
   - **Relationship Inversion (`inverse_of`):** Flips parent-to-child containment into child-to-parent foreign keys (or vice versa).
-- **`enum_derivations` (`EnumDerivation` & `PermissibleValueDerivation`):** Declaratively translates source vocabulary tokens (e.g., `"8x5"`, `"Mon-Fri business hours"`) into canonical target enum values (`SW_8X5`).
-- **Execution Engines & CLI Tooling:**
-  - **`ObjectTransformer` (Production Python Engine):** Executes the full specification row-by-row or object-by-object, coercing outputs to target slot ranges, resolving permissible values, and supporting JSON, YAML, JSONL, TSV/CSV (streaming), and Parquet.
-  - **`validate-spec`:** Statically validates a `TransformationSpecification` against both source and target `SchemaView`s before runtime (catching nonexistent source slots or uncoerced range overrides).
-  - **`derive-schema` (`SchemaMapper`):** Compiles an implicit target LinkML schema ("profile") from a source schema + transformation spec.
-  - **`invert`:** Automatically inverts reversible transformation specs (renames, `unit_conversion`, `stringification`—note that arbitrary `expr` formulas are non-invertible).
-  - *Important Caveat:* `SQLCompiler` / `DuckDBTransformer` in upstream `linkml-map` is currently an **experimental stub** supporting only plain `populated_from` column renames; any `expr`, `unit_conversion`, or complex derivation must run through **`ObjectTransformer`**.
+- **`enum_derivations` (`EnumDerivation` & `PermissibleValueDerivation`):** Declaratively translates source vocabulary tokens (e.g., `"VOIE_PRINCIPALE"`) into canonical target enum values (`MAIN_TRACK`).
+- **Execution & Tooling (`genai-tk` + `genai-graph`):**
+  - **`ObjectTransformer` (`build_object_transformer()`):** Executes specs in-memory over Python dicts or Pydantic models, with `copy_directives` materialized automatically so same-schema or profile specs only declare modified slots.
+  - **`cli linkml map-check <spec.yaml> [--strict]` (`validate_map_spec_file()`):** Statically validates structural syntax, source/target schema references, expression slot bindings, and `ctx(...)` usage in CI before runtime.
+  - **`cli linkml map-data <spec.yaml> <input.json>`:** Runs ad-hoc transformations from the CLI for debugging and fixture inspection.
+  - **`derive-schema` & `invert`:** Compiles an implicit target profile schema from a source schema + spec, or automatically inverts reversible specs (renames, `unit_conversion`, `stringification`).
 
 ---
 
-### 7.2 Why `linkml-map` Complements (Rather Than Replaces) `LinkMLSchemaCompiler`
+### 7.2 Complementary Boundary: `linkml-map` vs. `LinkMLSchemaCompiler`
 
-A critical architectural insight is recognizing the exact boundary between **`linkml-map`** and **`LinkMLSchemaCompiler` + `extract_graph_data_v2`**:
+A key architectural principle of the Diamond implementation is keeping a clean boundary between **`linkml-map`** and **`LinkMLSchemaCompiler` + `LinkMLGraphFactory`**:
 
 | Responsibility | `linkml-map` (`ObjectTransformer`) | `LinkMLSchemaCompiler` + `LinkMLGraphFactory` |
 |---|---|---|
-| **Primary Abstraction** | **Model-to-Model** (`Source Tree/Table` → `Target Tree/Table`) | **Model-to-Property-Graph** (`Canonical Models` → `Ladybug Nodes & Rel Tables`) |
-| **Unit conversion, `expr` formulas & enum recoding** | **Native, declarative & statically validated (`validate-spec`)** | Currently requires custom Python `normalize_envelope()` code |
-| **Schema subsetting / profiling from huge standards** | **Native (`derive-schema` + `copy_directives`)** | Manual authoring |
-| **Bidirectional export to external exchange formats** | **Native (`ObjectTransformer` + `invert`)** | Currently manual |
+| **Primary Abstraction** | **Model-to-Model** (`Source View/Table` → `Target Model`) | **Model-to-Property-Graph** (`Canonical Models` → `Ladybug Nodes & Rel Tables`) |
+| **Canonical ID minting, unit conversion & enum recoding** | **Native, declarative & statically validated (`map-check`)** | Delegated to Stage 2a (`transform_specs`) |
+| **Intra-view FK rewriting (`*_id`/`*_ids`) on PK remint** | Stateless per-object | **Native (`remap_view_foreign_keys` via `CompiledLinkMLPlan`)** |
+| **Standard subsetting / profiling from large ontologies** | **Native (`derive-schema` + `copy_directives`)** | Consumes the resulting profile schema |
 | **Multi-endpoint `CREATE REL TABLE` & `ALTER TABLE` DDL** | Not supported (no Property Graph backend) | **Native (`create_schema` v2)** |
 | **Stateful cross-document fusion (`prefer_specific_enum`)** | Stateless per-record/join transform | **Native (`_merge_node_properties` + DB reconciliation)** |
 | **Co-habiting `DocumentGraph` FK lookup & PyArrow `LOAD FROM`** | Not supported | **Native (`_query_existing_db_keys` + vectorized `merge.py`)** |
 
-Together, they form a **zero-boilerplate declarative pipeline**:
-1. **`linkml-map`** handles **horizontal / vertical model translation** (Bottom-Up View DTOs or Legacy CSVs $\rightarrow$ Canonical Domain Entities, and Canonical Entities $\rightarrow$ Standard Exchange Payloads).
-2. **`LinkMLSchemaCompiler` + `LinkMLGraphFactory`** handles **graph materialization, cross-document fusion, and Ladybug execution**.
+Together, they form a **declarative end-to-end pipeline**:
+1. **`linkml-map`** handles **horizontal / vertical model translation**—aligning bottom-up extraction views, legacy JSON/YAML payloads, or tabular CSVs into canonical domain entities (and projecting canonical entities out toward standard profiles).
+2. **`LinkMLSchemaCompiler` + `LinkMLGraphFactory`** handles **intra-view FK consistency, graph materialization, cross-document fusion, and Ladybug execution**.
 
 ---
 
-### 7.3 Four High-Impact Integration Patterns for `genai-tk` & `genai-graph`
+### 7.3 Concrete Examples in the Diamond Architecture
 
-#### Pattern 1 — Declarative Stage 2a Normalization in `LinkMLGraphFactory`
-Today, subclasses of `LinkMLGraphFactory` override `normalize_envelope()` in Python to mint canonical site/deal IDs, harmonize units, or reshape legacy dicts. By adding an optional `transform_specs: dict[str, Path]` attribute to `LinkMLGraphFactory`, Stage 2a becomes 100% declarative YAML:
+#### Example 1 — Cross-View Canonical Identity Alignment (Same-Schema Normalization)
+When multiple extraction views (`VueW8Pose`, `Vue7V1ZEP`, `Vue2A2Itineraire`, `VueDiagrammePCD`) extract the same domain entities with document-local IDs (e.g., `EQUIPEMENT_6807`), a single `linkml-map` spec normalizes every entity's primary key across all four views while `copy_directives` passes all ~100+ unchanged slots through verbatim:
+
+```yaml
+# scnf_mistral/schema/transforms/railway_identity.map.yaml
+id: https://w3id.org/sncf/railway/transforms/identity
+title: Canonical Cross-View Identity Alignment for SNCF Railway Views
+source_schema:
+  name: railway_ontology
+  source_file: ../railway.yaml
+target_schema:
+  name: railway_ontology
+  source_file: ../railway.yaml
+
+copy_directives:
+  "*":
+    copy_all: true
+
+class_derivations:
+  VueDiagrammePCD:
+    populated_from: VueDiagrammePCD
+  SiteFerroviaire:
+    populated_from: SiteFerroviaire
+    slot_derivations:
+      id:
+        expr: "ctx('designator_id', 'SITE', coalesce(nom, id), False)"
+  EquipementFerroviaire:
+    populated_from: EquipementFerroviaire
+    slot_derivations:
+      id:
+        expr: "ctx('designator_id', 'EQUIPEMENT', coalesce(identifiant, id), True)"
+  ProtectionFerroviaire:
+    populated_from: ProtectionFerroviaire
+    slot_derivations:
+      id:
+        expr: "ctx('bucket_id', 'PROTECTION', coalesce(type, 'INCONNU'), coalesce(identifiant, id), True)"
+```
+
+Wiring this spec into `RailwayGraphFactory.transform_specs` replaces 10+ per-entity normalization loops and all manual per-slot FK rewriting loops:
+- `LinkMLGraphFactory.get_transform_functions()` binds `ctx(...)` to scope-aware designator builders.
+- `LinkMLGraphFactory.apply_transform_spec()` runs `ObjectTransformer`, then calls `remap_view_foreign_keys()` using `CompiledLinkMLPlan` metadata to rewrite every intra-view FK (`voie_ids`, `signal_origine_id`, `CondamnationProtection.protection_id`, `ExigenceItineraire.*_ids`, etc.) automatically.
+- `cli linkml map-check railway_identity.map.yaml --strict` validates the entire spec in CI with zero warnings.
+
+#### Example 2 — Bottom-Up Legacy / View DTO Reshaping (Units, Enums, Filtering & Context)
+When a bottom-up extraction view or legacy JSON feed uses different class/slot names, units, or enum tokens than the canonical KG schema, `transform_specs` accepts **raw JSON/YAML dicts directly** (without requiring generated source Pydantic models):
 
 ```yaml
 # transforms/datasheet_to_canonical.map.yaml
-id: https://example.org/transforms/datasheet_to_canonical
-title: Map Bottom-Up Equipment Datasheet View to Canonical Grid Entities
-source_schema: ../schema/views/equipment_datasheet_view.yaml
-target_schema: ../schema/canonical/grid_core.yaml
+source_schema:
+  name: legacy_shapes
+  source_file: legacy.yaml
+target_schema:
+  name: canonical_kg
+  source_file: canonical.yaml
 
 class_derivations:
-  FieldEquipment:
-    populated_from: ExtractedDatasheetRow
+  CanonicalView:
+    populated_from: LegacyDiagramPayload
+    filter_rows: "{statut} == 'ACTIF'"
+    slot_derivations:
+      assets:
+        populated_from: elements
+
+  # Element derivations for inlined_as_list slots must be declared at top level
+  CanonicalAsset:
+    populated_from: LegacyDiagramElement
     slot_derivations:
       id:
-        expr: "'EQ_' + upper(substation_code) + '_' + str(tag_number).strip()"
-      identifiant:
-        populated_from: tag_number
-      type:
-        populated_from: raw_category
-      rated_power_mw:
-        populated_from: rated_power_kw
+        expr: "upper(slugify({signal_name}))"
+      name:
+        populated_from: signal_name
+      km_post:
+        populated_from: longueur_m
         unit_conversion:
-          source_unit: kW
-          target_unit: MW
-      feeder_ids:
-        populated_from: connected_feeders_csv
-        stringification:
-          delimiter: ","
-          reversed: true
+          source_unit: m
+          target_unit: km
+      track_type:
+        populated_from: type_enum
+      site:
+        expr: "ctx('site_nom')"
 
 enum_derivations:
-  EquipmentKindEnum:
-    populated_from: RawDatasheetCategoryEnum
+  CanonicalTrackType:
+    populated_from: LegacyTrackType
     permissible_value_derivations:
-      CIRCUIT_BREAKER:
-        populated_from: CB
-      DISCONNECTOR:
-        populated_from: DISC
-      UNKNOWN:
-        populated_from: UNSPECIFIED
+      MAIN_TRACK:
+        populated_from: VOIE_PRINCIPALE
+      SERVICE_TRACK:
+        populated_from: VOIE_DE_SERVICE
 ```
 
-**Benefits:**
-- Eliminates imperative Python DTO-reshaping code (`normalize_envelope` / `migrate_legacy_*`).
-- `IngestContext` fields (`project_id`, `site_code`, `source_key`) can be injected into `ObjectTransformer` session bindings so `expr` formulas have full access to runtime context.
-- CI validates every mapping file statically via `linkml-map validate-spec` whenever either the view schema or canonical schema changes!
+#### Example 3 — Top-Down Standard Profiling (`derive-schema`) & Tabular Joins (`joins:`)
+- **Standard Profiling:** When onboarding a 700-class standard (`iec_cim.yaml`, `railml.enriched.yaml`), architects can select a compact subset of classes and slots with `copy_directives` and run `linkml-map derive-schema` to compile a clean, LLM-sized canonical profile that preserves standard URIs.
+- **Tabular Joins:** Multi-CSV/TSV/Parquet ERP exports can join header and line-item tables via `joins:` (`source_key` / `lookup_key`) into canonical LinkML objects before calling `LinkMLGraphFactory.ingest_models()`.
 
-#### Pattern 2 — Top-Down Standard Profiling via `derive-schema`
-When onboarding a new domain governed by a 700-class standard ontology (`iec_cim.yaml` or `iso15926.yaml`), architects can write a concise `TransformationSpecification` selecting the 15 relevant classes and slots (`copy_directives`), then run `linkml-map derive-schema` to generate a clean, LLM-sized canonical schema that automatically retains provenance links to the parent standard.
-
-#### Pattern 3 — Bidirectional Standard Exchange Export (`Canonical KG -> Standard Payload`)
-To export reconciled entities from Ladybug into an external simulation or regulatory tool:
-1. Query canonical nodes and relationships from Ladybug into dicts,
-2. Run `ObjectTransformer` with a `canonical_to_standard.map.yaml` spec (or an automatically `invert`-ed spec for symmetric mappings), and
-3. Validate the resulting payload against the standard's LinkML/SHACL schema.
-
-#### Pattern 4 — Unified Tabular / ERP Catalog Ingestion (`joins` + Streaming CSV/Parquet)
-Legacy ERP exports and multi-sheet spreadsheets often require joining a header table with a line-item or bridge table before graph ingestion. `linkml-map`'s streaming `joins:` capability transforms multi-CSV/TSV/Parquet inputs into validated canonical LinkML objects that feed directly into `LinkMLGraphFactory.ingest_models()`, unifying `TableBackedFactory` and `LinkMLGraphFactory` under a single declarative contract.
-
-### 7.4 Recommended Phased Rollout for `linkml-map`
-
-1. **Phase A (`genai-tk` Optional Extra & CLI):** Add `linkml-map` to the `linkml` optional dependency group in `genai-tk`, and expose `cli linkml map-check <spec.yaml>` (wrapping `validate-spec`) plus `cli linkml map-data` in `commands_linkml.py`.
-2. **Phase B (`LinkMLGraphFactory` Stage 2a Integration):** Add `transform_specs: dict[str, str | Path] = Field(default_factory=dict)` (keyed by source `root_class_name`) on `LinkMLGraphFactory`. When present, `normalize_envelope()` runs `ObjectTransformer.map_object()` (injecting `envelope.context` fields) and validates the transformed target Pydantic instance before Stage 2b (`validate_envelope`) and Stage 3 (`extract_graph_data_v2`).
-3. **Phase C (Graph Export Bridge):** Add `LinkMLGraphFactory.export_mapped_objects(backend, spec_path)` to project canonical Ladybug subgraphs into external standard exchange models via `ObjectTransformer`.
+#### Operational Boundaries to Keep in Mind
+- **Top-level element derivations for `inlined_as_list`:** `ObjectTransformer._map_value_by_range()` resolves list item types against top-level `class_derivations` by `populated_from`; always declare inlined element derivations at top level rather than nested under a slot derivation.
+- **Heterogeneous multi-list fan-in & indexed IDs:** Concatenating two distinct typed object lists into a single target list (since `populated_from` is single-source and `sources:` is XOR) or minting 1-based enumerate-indexed IDs remains cleaner in concise `preprocess_raw_payload()` / `normalize_envelope()` hooks.
+- **Cache invalidation:** `LinkMLGraphFactory.config_fingerprint()` and Parquet `manifest.json` automatically hash all `transform_specs` files and their referenced source/target schemas.
 
 ---
 
-## 8. References & Cross-Links
+## 8. Future Roadmap & Next Improvements
+
+With the core Diamond architecture, `linkml-map` Stage 2a pipeline, and Stage 4 reconcilers in place, five high-value extensions can be built next:
+
+### 8.1 Generic JSON-LD / RDF Export & SHACL Validation (`cli graph export-rdf`)
+Today, domain nodes inside Ladybug carry verified `_ontology_curie`, `_ontology_uri`, `_ontology_counterpart`, and `_ontology_subschema` columns, but semantic grounding stops at the database boundary.
+- **Export Bridge:** Add `LinkMLGraphFactory.export_mapped_objects(backend, spec_path)` and `cli graph export-rdf` to serialize any Ladybug subgraph into **JSON-LD** or **RDF/Turtle** using `SchemaView` mappings (`class_uri`, `slot_uri`, `prefixes`) and node `_ontology_uri` columns, keeping `ontology_layer: epistemic` nodes in a separate provenance graph (`prov:Entity`, `prov:wasDerivedFrom`).
+- **SHACL Validation:** Pipe exported RDF graphs through LinkML's `ShaclGenerator` + `pyshacl` to verify structural and cardinality conformance against external industry profiles (e.g., IEC CIM, railML, or HL7 FHIR) before digital-thread exchange.
+- **Bidirectional Exchange (`invert`):** Pair `export_mapped_objects` with `linkml-map`'s `ObjectTransformer` and `invert` to emit standard XML/JSON payloads from canonical Ladybug entities.
+
+### 8.2 Extraction-Time Two-Stage Dynamic Enums
+`ConceptGrounder` currently grounds free-text mentions **after** ingestion (Stage 4), while exposing `top_candidates(mention, k)` as a building block.
+- **Next Step:** Integrate `ConceptGrounder.top_candidates()` directly into `LinkMLProcessor` (`genai-tk`) for slots annotated with LinkML `reachable_from` dynamic enums or large taxonomies (1,000–5,000+ concepts): Stage 1 extracts candidate mentions, retrieves top-$K$ ($K \le 15$) standard concepts via vector/BM25 search, and Stage 2 synthesizes a compact `Literal[...]` Pydantic constraint for constrained decoding.
+
+### 8.3 High-Volume Tabular ETL via `linkml-map` DuckDB Join Engine
+Upstream `linkml-map` 0.6 includes a set-based DuckDB join engine (`transform_block_via_join` / `DataLoader`) alongside `ObjectTransformer`.
+- **Next Step:** Wire `LinkMLGraphFactory` to stream large CSV/Parquet ERP catalogs through `linkml-map`'s DuckDB join engine before vectorized PyArrow `LOAD FROM` merging, unifying `TableBackedFactory` and `LinkMLGraphFactory` for multi-million-row enterprise catalogs.
+
+### 8.4 Human-in-the-Loop Curation UI for `CANDIDATE_*` Edges
+Stage-4 `RegistryReconciler` and `ConceptGrounder` already persist `CANDIDATE_RESOLUTION` and `CANDIDATE_CONCEPT` edges with `score`, `matched_on`, and `method` properties in Ladybug.
+- **Next Step:** Add a lightweight Streamlit / Textual curation view allowing domain experts to accept or reject candidate edges, persisting confirmed mappings as `MANUAL` overrides or `aliases` in the reference/application LinkML YAML.
+
+### 8.5 Scoped Reconciliation & CI Alignment Gates
+- **Context-Scoped `RegistryReconciler`:** Extend `RegistryPair` with optional join/scope expressions (e.g., matching only within the same `SiteFerroviaire` or `Opportunity` node) so multi-tenant or multi-site databases never require bespoke `Reconciler` subclasses for simple scoped lookups.
+- **CI Gates Everywhere:** Add `cli linkml check-alignment --strict` and `cli linkml map-check --strict` into standard `just lint` / GitHub Actions workflows across consuming repositories.
+
+---
+
+## 9. References & Cross-Links
 
 - **LinkML Foundational Paper:** Moxon SAT, Solbrig H, Unni DR, et al. *"LinkML: an open data modeling framework."* **GigaScience**. 2026;15:giaf152. [https://doi.org/10.1093/gigascience/giaf152](https://doi.org/10.1093/gigascience/giaf152)
 - **LinkML-Map Documentation:** [https://linkml.io/linkml-map/](https://linkml.io/linkml-map/)
 - **Implementation Modules:**
+  - `genai_tk/extra/structured/linkml_alignment.py` — Cross-schema CURIE alignment validator (`cli linkml check-alignment`)
+  - `genai_tk/extra/structured/linkml_map_adapter.py` — `linkml-map` `ObjectTransformer` builder & CLI (`map-check`, `map-data`)
   - `genai_graph/kg/schema/kg_annotations.yaml` — Declarative `kg_*` metamodel extension schema
   - `genai_graph/kg/schema/kg_annotations_lint.py` — Static raw-YAML and `SchemaView` target validator
+  - `genai_graph/kg/schema/epistemic.yaml` — Reusable epistemic provenance & resolution LinkML mixin (`epistemic_schema_path()`)
+  - `genai_graph/kg/reconcile/` — Pluggable Stage-4 `Reconciler` protocol, `RegistryReconciler`, and 3-tier `ConceptGrounder`
   - `genai_graph/kg/factories/linkml_factory.py` — `LinkMLSchemaCompiler`, `extract_graph_data_v2`, and `LinkMLGraphFactory`
   - `genai_graph/kg/ingest/extract.py` & `genai_graph/kg/ingest/merge.py` — Multi-endpoint DDL evolution & vectorized PyArrow `LOAD FROM` batch merging
   - `genai_graph/kg/schema/resolved.py` — Ontology-aware `ResolvedSchema` v2

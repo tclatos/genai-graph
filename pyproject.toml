@@ -54,8 +54,14 @@ Repository = "https://github.com/tclatos/genai-graph"
 aio-sandbox = ["genai-tk[aio-sandbox]"]
 deerflow    = ["genai-tk[deerflow]"]
 
+# LinkML schema tooling (LinkMLContract, kg_* lint, LinkMLSchemaCompiler) — forwards genai-tk's extra
+linkml      = ["genai-tk[linkml]"]
+
+# Declarative model-to-model transforms (linkml-map Stage 2a); pinned until upstream stabilizes
+linkml-map  = ["genai-graph[linkml]", "linkml-map>=0.6,<0.7"]
+
 # Everything (for full installs / CI images)
-all = ["genai-graph[aio-sandbox,deerflow]"]
+all = ["genai-graph[aio-sandbox,deerflow,linkml,linkml-map]"]
 
 
 [dependency-groups]
@@ -104,7 +110,10 @@ dev = [
 # (the published requirements are bare — see the NOTE above [build-system]).
 # Root-only: consumers choose their own sources and are never affected by these pins.
 toolkit = [
-    "genai-tk @ git+https://github.com/tclatos/genai-tk@main",
+    # Local development against unpushed genai-tk changes (see NOTE in [project] dependencies):
+    "genai-tk[linkml] @ file:///home/tcl/prj/genai-tk",
+    # Production / CI reference:
+    # "genai-tk[linkml] @ git+https://github.com/tclatos/genai-tk@main",
 ]
 
 
@@ -224,7 +233,7 @@ convention = "google"
 [tool.ty.src]
 # Generated BAML client code is not hand-written; third-party sources under
 # .venv are attribution noise.
-exclude = ["genai_graph/baml_client", ".venv"]
+exclude = ["genai_graph/baml_client", ".venv", "tests"]
 
 [tool.ty.environment]
 python-version = "3.12"

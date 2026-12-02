@@ -1,0 +1,195 @@
+id: https://w3id.org/genai-graph/epistemic
+name: epistemic
+title: GenAI-Graph Epistemic Provenance & Resolution Mixin
+description: >-
+  Importable LinkML mixin providing the epistemic layer of the Diamond
+  architecture: source provenance artifacts, unresolved observations produced
+  by extraction, and the resolution-link vocabulary created by Stage-4
+  reconcilers (`genai_graph.kg.reconcile`). Every class carries the
+  `ontology_layer: epistemic` annotation so downstream tooling (RDF export,
+  schema documentation) can separate domain assertions from provenance.
+
+  Resolution edge classes are marked `kg_role: ignore` on purpose: their
+  registry endpoints are domain-specific, so `RegistryReconciler` materializes
+  the `RESOLVED_AS` / `CANDIDATE_RESOLUTION` REL TABLEs at runtime from its
+  declarative pair configuration instead of compiling them from this mixin.
+imports:
+  - linkml:types
+prefixes:
+  epi: https://w3id.org/genai-graph/epistemic/
+  linkml: https://w3id.org/linkml/
+default_prefix: epi
+default_range: string
+
+enums:
+  ResolutionStatusEnum:
+    description: Lifecycle status of an unresolved observation after Stage-4 reconciliation.
+    permissible_values:
+      PENDING:
+        description: Not yet processed by a reconciler.
+      RESOLVED:
+        description: Exactly one authoritative registry entity matched.
+      AMBIGUOUS:
+        description: Multiple registry entities matched; candidates await review.
+      UNMATCHED:
+        description: No registry entity matched.
+
+  ResolutionMethodEnum:
+    description: Deterministic or retrieval-based method that produced a resolution link.
+    permissible_values:
+      REGISTRY_EXACT:
+        description: Normalized exact-match lookup against a registry table.
+      REGISTRY_CANDIDATE:
+        description: Ambiguous normalized match emitted as a candidate edge.
+      RETRIEVAL_GROUNDING:
+        description: Embedding/BM25 retrieval grounding against a reference taxonomy.
+      RETRIEVAL_CANDIDATE:
+        description: Retrieval score below the grounding threshold, emitted as a candidate concept edge.
+      ALIAS_EXACT:
+        description: Normalized exact label/title/alias lookup against a reference taxonomy.
+      MANUAL:
+        description: Curated or human-validated resolution.
+
+slots:
+  label:
+    description: Raw observed label or mention text as it appeared in the source.
+  observed_type:
+    description: Type discriminator reported by the extractor for the unresolved mention.
+  source_ref:
+    description: Primary key of the SourceArtifact this observation was extracted from.
+  confidence:
+    range: double
+    description: Extractor confidence in the observation, when available.
+  resolution_status:
+    range: ResolutionStatusEnum
+    description: Current reconciliation status of the observation.
+  matched_on:
+    description: Comma-separated match field names that produced a resolution link.
+  score:
+    range: double
+    description: Match confidence score attached to a resolution link.
+  method:
+    range: ResolutionMethodEnum
+    description: Resolution method that produced a resolution link.
+
+classes:
+  SourceArtifact:
+    class_uri: epi:SourceArtifact
+    description: Provenance record for a document, dataset, or API response fed into extraction.
+    annotations:
+      ontology_layer: epistemic
+      kg_node: "true"
+      kg_key_from: id
+      kg_name_from: name
+    attributes:
+      id:
+        identifier: true
+        required: true
+      name:
+        required: true
+      artifact_type:
+        description: Kind of artifact (e.g. DOCUMENT, DATASET, API_RESPONSE).
+      sha256:
+        description: Content hash of the artifact at ingest time.
+      retrieved_at:
+        range: datetime
+        description: Acquisition timestamp.
+
+  UnresolvedObservation:
+    class_uri: epi:UnresolvedObservation
+    description: >-
+      A mention extracted from a source that could not be tied to a canonical
+      entity at ingest time; Stage-4 reconcilers attach resolution links to it.
+    annotations:
+      ontology_layer: epistemic
+      kg_node: "true"
+      kg_key_from: id
+      kg_name_from: label
+    attributes:
+      id:
+        identifier: true
+        required: true
+      label:
+        required: true
+      observed_type:
+      source_ref:
+        annotations:
+          kg_relation: OBSERVED_IN
+          kg_target: SourceArtifact
+      confidence:
+      resolution_status:
+
+  ResolvedAs:
+    class_uri: epi:ResolvedAs
+    description: >-
+      Unique resolution of an observation to an authoritative registry entity.
+      Materialized at runtime by `RegistryReconciler` as the `RESOLVED_AS`
+      REL TABLE with columns `label`, `matched_on`, `method`, `score`.
+    annotations:
+      ontology_layer: epistemic
+      kg_role: ignore
+    attributes:
+      observation_id:
+        required: true
+      registry_id:
+        required: true
+      label:
+      matched_on:
+      score:
+      method:
+
+  CandidateResolution:
+    class_uri: epi:CandidateResolution
+    description: >-
+      Ambiguous resolution proposal awaiting review. Materialized at runtime by
+      `RegistryReconciler` as the `CANDIDATE_RESOLUTION` REL TABLE with columns
+      `label`, `matched_on`, `method`, `score`.
+    annotations:
+      ontology_layer: epistemic
+      kg_role: ignore
+    attributes:
+      observation_id:
+        required: true
+      registry_id:
+        required: true
+      label:
+      matched_on:
+      score:
+      method:
+
+  GroundedConcept:
+    class_uri: epi:GroundedConcept
+    description: >-
+      A concept of the reference taxonomy touched by concept grounding.
+      Materialized at runtime by `ConceptGrounder` as the `GroundedConcept`
+      NODE TABLE keyed by the concept CURIE.
+    annotations:
+      ontology_layer: epistemic
+      kg_role: ignore
+    attributes:
+      id:
+        identifier: true
+        required: true
+        description: Concept CURIE from the reference taxonomy.
+      label:
+        description: Preferred label of the concept.
+      description:
+
+  CandidateConcept:
+    class_uri: epi:CandidateConcept
+    description: >-
+      Sub-threshold grounding proposal awaiting review. Materialized at runtime
+      by `ConceptGrounder` as the `CANDIDATE_CONCEPT` REL TABLE with columns
+      `label`, `matched_on`, `method`, `score`.
+    annotations:
+      ontology_layer: epistemic
+      kg_role: ignore
+    attributes:
+      mention_id:
+        required: true
+      concept_curie:
+        required: true
+      label:
+      matched_on:
+      score:
+      method:

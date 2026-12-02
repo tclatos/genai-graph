@@ -226,3 +226,108 @@ classes:
         ["validate", str(good_yaml), "-e", "Opportunity", "-e", "MarkdownSection", "--strict"],
     )
     assert res_ok.exit_code == 0
+
+
+def test_simplified_edge_classes_pass_lint_validation(tmp_path: Path) -> None:
+    """Verify simplified edge classes pass linting without explicit kg_from_slot / kg_to_slot."""
+    yaml_file = tmp_path / "simplified_edges.yaml"
+    yaml_file.write_text(
+        """id: https://example.org/simplified
+name: simplified_schema
+imports:
+  - linkml:types
+prefixes:
+  linkml: https://w3id.org/linkml/
+default_range: string
+
+classes:
+  Route:
+    annotations:
+      kg_role: node
+    attributes:
+      id:
+        identifier: true
+
+  Equipment:
+    annotations:
+      kg_role: node
+    attributes:
+      id:
+        identifier: true
+
+  # Case 1: Inferred from slot name stems matching target classes (zero from_slot/to_slot!)
+  RouteEquipmentRequirement:
+    annotations:
+      kg_role: edge
+      kg_relation: REQUIRES_EQUIPMENT
+      kg_from_target: Route
+      kg_target: Equipment
+    attributes:
+      route_id:
+        required: true
+      equipment_id:
+        required: true
+      mode:
+        required: true
+
+  # Case 2: Conventional slot names (source_id, target_id) and inferred relation name
+  ConnectsRelation:
+    annotations:
+      kg_role: edge
+      kg_from_target: Route
+      kg_target: Equipment
+    attributes:
+      source_id:
+        required: true
+      target_id:
+        required: true
+
+  # Case 3: Slot-level kg_endpoint annotations
+  ExplicitEndpointEdge:
+    annotations:
+      kg_role: edge
+    attributes:
+      src:
+        annotations:
+          kg_endpoint: from
+          kg_target: Route
+      dst:
+        annotations:
+          kg_endpoint: to
+          kg_target: Equipment
+""",
+        encoding="utf-8",
+    )
+
+    report = validate_kg_annotations(yaml_file)
+    assert report.is_valid
+    assert len(report.errors) == 0
+
+
+def test_invalid_slot_endpoint_caught_by_linter(tmp_path: Path) -> None:
+    """Verify invalid kg_endpoint values are caught by linter."""
+    yaml_file = tmp_path / "bad_endpoint.yaml"
+    yaml_file.write_text(
+        """id: https://example.org/bad_ep
+name: bad_ep
+imports:
+  - linkml:types
+prefixes:
+  linkml: https://w3id.org/linkml/
+default_range: string
+
+classes:
+  BadEdge:
+    annotations:
+      kg_role: edge
+    attributes:
+      s:
+        annotations:
+          kg_endpoint: sideways
+""",
+        encoding="utf-8",
+    )
+
+    report = validate_kg_annotations(yaml_file)
+    assert not report.is_valid
+    assert any(i.code == "KG_INVALID_ENDPOINT" for i in report.errors)

@@ -126,17 +126,36 @@ slots:
     range: boolean
     description: Inline citation/edge mode where the source endpoint is the owning parent node.
   kg_from_slot:
-    description: Slot on an edge class holding the source node primary key.
+    description: >-
+      Slot on an edge class holding the source node primary key. Optional when standard
+      conventions (source_id, from_id, <target>_id) or slot annotations (kg_from, kg_endpoint) apply.
   kg_from_target:
-    description: Source node class or table label(s) for a standalone edge class.
+    description: >-
+      Source node class or table label(s) for a standalone edge class. Optional when inferred
+      from slot range, slot name, or slot annotations.
   kg_to_slot:
-    description: Slot on an edge class holding the target node primary key.
+    description: >-
+      Slot on an edge class holding the target node primary key. Optional when standard
+      conventions (target_id, to_id, <target>_id) or slot annotations (kg_to, kg_endpoint, kg_target) apply.
   kg_to_target:
-    description: Target node class or table label(s) for an edge class.
+    description: >-
+      Target node class or table label(s) for an edge class (alias for `kg_target`).
   kg_target:
-    description: Target node class or table label(s) for a slot FK, inline edge, or context link.
+    description: >-
+      Target node class or table label(s) for an edge class, slot FK, inline edge, or context link.
+      Optional on edge classes when inferred from slot range or slot name.
+  kg_endpoint:
+    description: Endpoint role of a slot on an edge class (`from` or `to`).
+  kg_from:
+    range: boolean
+    description: Boolean flag designating a slot on an edge class as the source endpoint.
+  kg_to:
+    range: boolean
+    description: Boolean flag designating a slot on an edge class as the target endpoint.
   kg_relation:
-    description: "Relationship table name (`CREATE REL TABLE <NAME>`)."
+    description: >-
+      Relationship table name (`CREATE REL TABLE <NAME>`). Optional on edge classes: defaults
+      to UPPER_SNAKE_CASE of class name (stripping Edge/Relation suffixes).
   kg_relation_inverse:
     description: "Incoming relationship table name (`direction: in` shorthand on slot context links)."
   kg_relation_direction:

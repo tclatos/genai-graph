@@ -315,3 +315,60 @@ class TestRegistration:
         assert metrics["checked"] == 0
         assert metrics["grounded"] == 0
 
+    def test_langchain_embeddings_instance_and_epistemic_schema_delegation(self, tmp_path: Path) -> None:
+        """Verify LangChain Embeddings instance works directly and epistemic schema nodes pre-create tables cleanly."""
+        from langchain_core.embeddings import Embeddings
+        from pydantic import BaseModel
+
+        from genai_graph.kg.factories.linkml_factory import LinkMLIngestResult
+        from genai_graph.kg.ingest.extract import create_schema
+        from genai_graph.kg.schema import (
+            GraphNode,
+            create_candidate_concept_relation,
+            create_grounded_concept_node,
+        )
+
+        class CustomEmbeddings(Embeddings):
+            def __init__(self) -> None:
+                self.stub = _StubEmbedder()
+
+            def embed_documents(self, texts: list[str]) -> list[list[float]]:
+                return self.stub(texts)
+
+            def embed_query(self, text: str) -> list[float]:
+                return self.stub([text])[0]
+
+        schema_file = _write_schema(tmp_path, REFERENCE_YAML)
+        lc_embeddings = CustomEmbeddings()
+
+        # Build grounder with LangChain Embeddings
+        grounder = _grounder(schema_file, embedder=lc_embeddings)
+
+        # Pre-create tables using GraphSchema delegation (create_grounded_concept_node + create_candidate_concept_relation)
+        class Observation(BaseModel):
+            id: str
+            label: str
+            _ontology_curie: str | None = None
+            grounding_score: float | None = None
+            resolution_status: str | None = None
+
+        obs_node = GraphNode(
+            node_class=Observation, table_name="UnresolvedObservation", key_from="id", name_from="label"
+        )
+        concept_node = create_grounded_concept_node("GroundedConcept")
+        cand_rel = create_candidate_concept_relation(from_node=obs_node, to_node=concept_node)
+
+        backend = create_in_memory_backend()
+        create_schema(backend, [obs_node, concept_node], [cand_rel])
+
+        # Insert test data
+        backend.execute("CREATE (:UnresolvedObservation {id: 'o1', label: 'Voie principale'})")
+        backend.execute("CREATE (:UnresolvedObservation {id: 'o2', label: 'signal lumineux'})")
+
+        metrics = grounder.reconcile(backend, LinkMLIngestResult())["concept"]
+        assert metrics["checked"] == 2
+        assert metrics["grounded"] == 1
+        assert metrics["candidates"] == 1
+
+        df_concepts = backend.execute_get_as_df("MATCH (c:GroundedConcept) RETURN c.id AS id ORDER BY c.id")
+        assert df_concepts["id"].tolist() == ["rtm:MainTrack", "rtm:SignalIS"]

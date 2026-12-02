@@ -165,7 +165,9 @@ classes:
       NODE TABLE keyed by the concept CURIE.
     annotations:
       ontology_layer: epistemic
-      kg_role: ignore
+      kg_node: "true"
+      kg_key_from: id
+      kg_name_from: label
     attributes:
       id:
         identifier: true

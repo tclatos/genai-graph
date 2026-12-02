@@ -76,6 +76,11 @@ VALID_SLOT_KG_ANNOTATIONS: frozenset[str] = frozenset(
         "kg_relation_inverse",
         "kg_relation_direction",
         "kg_target",
+        "kg_from_target",
+        "kg_to_target",
+        "kg_endpoint",
+        "kg_from",
+        "kg_to",
         "kg_context_from",
         "kg_anchor_relation",
     }
@@ -86,6 +91,7 @@ VALID_MERGE_POLICIES: frozenset[str] = frozenset({"default", "prefer_specific_en
 VALID_STORAGE_MODES: frozenset[str] = frozenset({"json", "struct", "exclude"})
 VALID_JSON_SHAPES: frozenset[str] = frozenset({"list", "kv_dict"})
 VALID_DIRECTIONS: frozenset[str] = frozenset({"in", "out"})
+VALID_ENDPOINTS: frozenset[str] = frozenset({"from", "to"})
 VALID_CONTEXT_LINK_KEYS: frozenset[str] = frozenset(
     {"context_key", "column", "target", "from_external_node", "relation", "direction"}
 )
@@ -264,6 +270,220 @@ def _suggest_target(bad_target: str, known_targets: set[str]) -> str:
         f"Define class/kg_table '{bad_target}' in the LinkML schema or pass it via external_nodes / "
         f"--external-node.{hint}"
     )
+
+
+def _camel_to_upper_snake(name: str) -> str:
+    """Convert CamelCase string to UPPER_SNAKE_CASE."""
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s)
+    return s.upper()
+
+
+def infer_edge_endpoints(
+    cls_name: str,
+    induced_slots: dict[str, Any],
+    class_to_table: dict[str, str],
+    *,
+    known_targets: set[str] | None = None,
+    from_parent: bool = False,
+    explicit_from_slot: str | None = None,
+    explicit_from_targets: list[str] | None = None,
+    explicit_to_slot: str | None = None,
+    explicit_to_targets: list[str] | None = None,
+    explicit_relation: str | None = None,
+    explicit_relation_from_slot: str | None = None,
+) -> tuple[str | None, list[str], str | None, list[str], str | None]:
+    """Infer missing endpoints and relationship name for an edge class using conventions.
+
+    Convention-over-configuration rules:
+    1. Relation name: defaults to UPPER_SNAKE_CASE of class name (stripping Edge/Relation/Rel/Requirement suffix).
+    2. Endpoints on inline edge (from_parent=True): from endpoint is parent; to endpoint inferred from
+       conventions (target_id, to_id, etc.) or slot matching the target label.
+    3. Endpoints on standalone edge:
+       - Slots annotated with kg_endpoint ('from'/'to') or kg_from/kg_to booleans.
+       - Conventional slot names: source_id, from_id, src_id / target_id, to_id, dst_id.
+       - Slot name stem matching target class or table: e.g. 'itineraire_id' -> 'Itineraire'.
+       - Slot LinkML range pointing to a known node class/table.
+
+    Returns:
+        tuple: (from_slot, from_targets, to_slot, to_targets, relation_name)
+    """
+    all_targets = set(class_to_table.values()) | set(class_to_table.keys())
+    if known_targets:
+        all_targets.update(known_targets)
+
+    # 1. Infer relation_name
+    rel_name = explicit_relation
+    if not rel_name and not explicit_relation_from_slot:
+        base = cls_name
+        for suffix in ("Edge", "Relation", "Rel", "Requirement"):
+            if base.endswith(suffix) and len(base) > len(suffix):
+                base = base[: -len(suffix)]
+                break
+        rel_name = _camel_to_upper_snake(base)
+
+    # Helper: resolve target label from slot range or annotation or slot name
+    def _resolve_slot_target(slot_name: str, slot_def: Any) -> str | None:
+        s_anns = getattr(slot_def, "annotations", None)
+        ann_tgt = (
+            _get_ann_val(s_anns, "kg_target")
+            or _get_ann_val(s_anns, "kg_to_target")
+            or _get_ann_val(s_anns, "kg_from_target")
+        )
+        if ann_tgt:
+            t_str = str(ann_tgt).strip()
+            return class_to_table.get(t_str, t_str)
+        s_range = str(slot_def.range) if getattr(slot_def, "range", None) else ""
+        if s_range in class_to_table:
+            return class_to_table[s_range]
+        if s_range in all_targets:
+            return s_range
+        stem = slot_name.removesuffix("_id").removesuffix("_ids").lower()
+        for c_name, t_name in class_to_table.items():
+            if c_name.lower() == stem or t_name.lower() == stem:
+                return t_name
+        if known_targets:
+            for kt in known_targets:
+                if kt.lower() == stem:
+                    return kt
+        if len(stem) >= 4:
+            for c_name, t_name in class_to_table.items():
+                if c_name.lower().startswith(stem) or stem.startswith(c_name.lower()):
+                    return t_name
+                if t_name.lower().startswith(stem) or stem.startswith(t_name.lower()):
+                    return t_name
+            if known_targets:
+                for kt in known_targets:
+                    if kt.lower().startswith(stem) or stem.startswith(kt.lower()):
+                        return kt
+        return None
+
+    # Helper: check whether slot matches target label
+    def _slot_matches_target(s_name: str, s_def: Any, target_label: str) -> bool:
+        resolved = _resolve_slot_target(s_name, s_def)
+        if resolved and (resolved == target_label or resolved.lower() == target_label.lower()):
+            return True
+        stem = s_name.removesuffix("_id").removesuffix("_ids").lower()
+        t_low = target_label.lower()
+        if stem == t_low or (len(stem) >= 4 and (t_low.startswith(stem) or stem.startswith(t_low))):
+            return True
+        s_range = str(s_def.range).lower() if getattr(s_def, "range", None) else ""
+        return s_range == t_low
+
+    from_slot = explicit_from_slot
+    from_targets = list(explicit_from_targets or [])
+    to_slot = explicit_to_slot
+    to_targets = list(explicit_to_targets or [])
+
+    # If from_parent is True (Flavor 2: parent-scoped inline edge)
+    if from_parent:
+        from_slot = None
+        from_targets = []
+        if not to_slot:
+            for cand in ("target_id", "to_id", "target", "dst_id", "dst", "dest_id", "section_id"):
+                if cand in induced_slots:
+                    to_slot = cand
+                    break
+            if not to_slot and to_targets:
+                for s_name, s_def in induced_slots.items():
+                    if s_name != "id" and _slot_matches_target(s_name, s_def, to_targets[0]):
+                        to_slot = s_name
+                        break
+            if not to_slot:
+                for s_name, s_def in induced_slots.items():
+                    if s_name != "id" and _resolve_slot_target(s_name, s_def):
+                        to_slot = s_name
+                        break
+        if to_slot and not to_targets and to_slot in induced_slots:
+            tgt = _resolve_slot_target(to_slot, induced_slots[to_slot])
+            if tgt:
+                to_targets = [tgt]
+        return from_slot, from_targets, to_slot, to_targets, rel_name
+
+    # Standalone edge (Flavor 1 / 4)
+    # Step A: infer from_slot if missing
+    if not from_slot:
+        for s_name, s_def in induced_slots.items():
+            if s_name == "id":
+                continue
+            s_anns = getattr(s_def, "annotations", None)
+            if (
+                _get_ann_val(s_anns, "kg_from") in (True, "true", "True", 1)
+                or _get_ann_val(s_anns, "kg_endpoint") == "from"
+            ):
+                from_slot = s_name
+                break
+        if not from_slot:
+            for cand in ("source_id", "from_id", "source", "src_id", "src"):
+                if cand in induced_slots:
+                    from_slot = cand
+                    break
+        if not from_slot and from_targets:
+            for s_name, s_def in induced_slots.items():
+                if s_name in ("id", to_slot):
+                    continue
+                if _slot_matches_target(s_name, s_def, from_targets[0]):
+                    from_slot = s_name
+                    break
+
+    # Step B: infer from_targets if missing
+    if from_slot and not from_targets and from_slot in induced_slots:
+        tgt = _resolve_slot_target(from_slot, induced_slots[from_slot])
+        if tgt:
+            from_targets = [tgt]
+
+    # Step C: infer to_slot if missing
+    if not to_slot:
+        for s_name, s_def in induced_slots.items():
+            if s_name in ("id", from_slot):
+                continue
+            s_anns = getattr(s_def, "annotations", None)
+            if (
+                _get_ann_val(s_anns, "kg_to") in (True, "true", "True", 1)
+                or _get_ann_val(s_anns, "kg_endpoint") == "to"
+            ):
+                to_slot = s_name
+                break
+        if not to_slot:
+            for cand in ("target_id", "to_id", "target", "dst_id", "dst", "dest_id"):
+                if cand in induced_slots and cand != from_slot:
+                    to_slot = cand
+                    break
+        if not to_slot and to_targets:
+            for s_name, s_def in induced_slots.items():
+                if s_name in ("id", from_slot):
+                    continue
+                if _slot_matches_target(s_name, s_def, to_targets[0]):
+                    to_slot = s_name
+                    break
+
+    # Step D: infer to_targets if missing
+    if to_slot and not to_targets and to_slot in induced_slots:
+        tgt = _resolve_slot_target(to_slot, induced_slots[to_slot])
+        if tgt:
+            to_targets = [tgt]
+
+    # Step E: If endpoints not yet resolved, search for candidate foreign keys
+    if not from_slot or not to_slot:
+        fk_candidates: list[tuple[str, str | None]] = []
+        for s_name, s_def in induced_slots.items():
+            if s_name in ("id", from_slot, to_slot):
+                continue
+            tgt = _resolve_slot_target(s_name, s_def)
+            if tgt or s_name.endswith(("_id", "_ids")):
+                fk_candidates.append((s_name, tgt))
+        if not from_slot and fk_candidates:
+            cand_name, cand_tgt = fk_candidates.pop(0)
+            from_slot = cand_name
+            if not from_targets and cand_tgt:
+                from_targets = [cand_tgt]
+        if not to_slot and fk_candidates:
+            cand_name, cand_tgt = fk_candidates.pop(0)
+            to_slot = cand_name
+            if not to_targets and cand_tgt:
+                to_targets = [cand_tgt]
+
+    return from_slot, from_targets, to_slot, to_targets, rel_name
 
 
 def _check_raw_yaml_annotations_block(
@@ -446,6 +666,7 @@ def validate_kg_annotations(
 
     # First pass across all views to register all class names and kg_table aliases
     class_roles_by_view: list[tuple[Path, SchemaView, dict[str, str]]] = []
+    class_to_table: dict[str, str] = {}
     for rp, sv in views:
         roles_map: dict[str, str] = {}
         for cls_name, cls_def in sv.all_classes().items():
@@ -454,11 +675,13 @@ def validate_kg_annotations(
             explicit_role = _get_ann_val(anns, "kg_role")
             role_str = str(explicit_role).strip().lower() if explicit_role else ""
             roles_map[cls_name] = role_str
+            tbl = _get_ann_val(anns, "kg_table")
+            tbl_str = str(tbl).strip() if tbl else cls_name
+            class_to_table[cls_name] = tbl_str
             if role_str not in ("ignore", "edge", "json"):
                 known_targets.add(cls_name)
-                tbl = _get_ann_val(anns, "kg_table")
                 if tbl:
-                    known_targets.add(str(tbl).strip())
+                    known_targets.add(tbl_str)
         class_roles_by_view.append((rp, sv, roles_map))
 
     def _verify_target(target_name: str, element: str, sp_str: str, tag_name: str) -> None:
@@ -696,40 +919,65 @@ def validate_kg_annotations(
             is_edge = role_val == "edge" or str(kg_cls_anns.get("kg_edge", "")).lower() in ("true", "1")
             if is_edge:
                 from_parent = str(kg_cls_anns.get("kg_from_parent", "")).lower() in ("true", "1")
-                from_slot = str(kg_cls_anns.get("kg_from_slot", "")).strip()
-                to_slot = str(kg_cls_anns.get("kg_to_slot", "")).strip()
-                from_targets = _parse_target_list(kg_cls_anns.get("kg_from_target"))
-                to_targets = _parse_target_list(kg_cls_anns.get("kg_to_target") or kg_cls_anns.get("kg_target"))
+                explicit_from_slot = str(kg_cls_anns.get("kg_from_slot", "")).strip() or None
+                explicit_to_slot = str(kg_cls_anns.get("kg_to_slot", "")).strip() or None
+                explicit_from_targets = _parse_target_list(kg_cls_anns.get("kg_from_target"))
+                explicit_to_targets = _parse_target_list(
+                    kg_cls_anns.get("kg_to_target") or kg_cls_anns.get("kg_target")
+                )
+                rel_name_ann = kg_cls_anns.get("kg_relation")
+                rel_from_slot = str(kg_cls_anns.get("kg_relation_from_slot", "")).strip()
+
+                (
+                    from_slot,
+                    from_targets,
+                    to_slot,
+                    to_targets,
+                    rel_name,
+                ) = infer_edge_endpoints(
+                    cls_name=cls_name,
+                    induced_slots=induced_slots,
+                    class_to_table=class_to_table,
+                    known_targets=known_targets,
+                    from_parent=from_parent,
+                    explicit_from_slot=explicit_from_slot,
+                    explicit_from_targets=explicit_from_targets or None,
+                    explicit_to_slot=explicit_to_slot,
+                    explicit_to_targets=explicit_to_targets or None,
+                    explicit_relation=rel_name_ann,
+                    explicit_relation_from_slot=rel_from_slot or None,
+                )
 
                 for ft in from_targets:
                     _verify_target(ft, f"{cls_name}.kg_from_target", sp_str, "kg_from_target")
                 for tt in to_targets:
                     _verify_target(tt, f"{cls_name}.kg_target", sp_str, "kg_target")
 
-                if not from_parent:
-                    if not from_slot or not from_targets:
-                        issues.append(
-                            KgAnnotationIssue(
-                                code="KG_EDGE_INCOMPLETE",
-                                severity=KgLintSeverity.ERROR,
-                                schema_path=sp_str,
-                                element=cls_name,
-                                message=(
-                                    f"Edge class '{cls_name}' must specify either `kg_from_parent: true` "
-                                    "or both `kg_from_slot` and `kg_from_target`."
-                                ),
-                            )
+                if explicit_from_slot and explicit_from_slot not in induced_slots:
+                    issues.append(
+                        KgAnnotationIssue(
+                            code="KG_MISSING_SLOT_REF",
+                            severity=KgLintSeverity.ERROR,
+                            schema_path=sp_str,
+                            element=f"{cls_name}.kg_from_slot",
+                            message=f"kg_from_slot '{explicit_from_slot}' does not exist on edge class '{cls_name}'.",
                         )
-                    elif from_slot not in induced_slots:
-                        issues.append(
-                            KgAnnotationIssue(
-                                code="KG_MISSING_SLOT_REF",
-                                severity=KgLintSeverity.ERROR,
-                                schema_path=sp_str,
-                                element=f"{cls_name}.kg_from_slot",
-                                message=f"kg_from_slot '{from_slot}' does not exist on edge class '{cls_name}'.",
-                            )
+                    )
+
+                if not from_parent and (not from_slot or not from_targets):
+                    issues.append(
+                        KgAnnotationIssue(
+                            code="KG_EDGE_INCOMPLETE",
+                            severity=KgLintSeverity.ERROR,
+                            schema_path=sp_str,
+                            element=cls_name,
+                            message=(
+                                f"Edge class '{cls_name}' must specify or allow inferring source endpoint "
+                                "(via `kg_from_parent: true`, `kg_from_slot`, `kg_from_target`, `source_id`, "
+                                "or matching slot/target name)."
+                            ),
                         )
+                    )
 
                 has_dispatch = "kg_dispatch_targets" in kg_cls_anns
                 if has_dispatch:
@@ -783,8 +1031,16 @@ def validate_kg_annotations(
                                     "kg_dispatch_targets",
                                 )
                 else:
-                    rel_name = kg_cls_anns.get("kg_relation")
-                    rel_from_slot = str(kg_cls_anns.get("kg_relation_from_slot", "")).strip()
+                    if explicit_to_slot and explicit_to_slot not in induced_slots:
+                        issues.append(
+                            KgAnnotationIssue(
+                                code="KG_MISSING_SLOT_REF",
+                                severity=KgLintSeverity.ERROR,
+                                schema_path=sp_str,
+                                element=f"{cls_name}.kg_to_slot",
+                                message=f"kg_to_slot '{explicit_to_slot}' does not exist on edge class '{cls_name}'.",
+                            )
+                        )
                     if not to_slot or not to_targets or (not rel_name and not rel_from_slot):
                         issues.append(
                             KgAnnotationIssue(
@@ -793,32 +1049,22 @@ def validate_kg_annotations(
                                 schema_path=sp_str,
                                 element=cls_name,
                                 message=(
-                                    f"Edge class '{cls_name}' must specify `kg_to_slot`, `kg_target`/`kg_to_target`, "
-                                    "and `kg_relation`/`kg_relation_from_slot` (or `kg_dispatch_targets`)."
+                                    f"Edge class '{cls_name}' must specify or allow inferring target endpoint and relation name "
+                                    "(via `kg_to_slot`, `kg_target`/`kg_to_target`, and `kg_relation`/`kg_relation_from_slot`, "
+                                    "or conventional target slot/range)."
                                 ),
                             )
                         )
-                    else:
-                        if to_slot not in induced_slots:
-                            issues.append(
-                                KgAnnotationIssue(
-                                    code="KG_MISSING_SLOT_REF",
-                                    severity=KgLintSeverity.ERROR,
-                                    schema_path=sp_str,
-                                    element=f"{cls_name}.kg_to_slot",
-                                    message=f"kg_to_slot '{to_slot}' does not exist on edge class '{cls_name}'.",
-                                )
+                    if rel_from_slot and rel_from_slot not in induced_slots:
+                        issues.append(
+                            KgAnnotationIssue(
+                                code="KG_MISSING_SLOT_REF",
+                                severity=KgLintSeverity.ERROR,
+                                schema_path=sp_str,
+                                element=f"{cls_name}.kg_relation_from_slot",
+                                message=f"kg_relation_from_slot '{rel_from_slot}' does not exist on '{cls_name}'.",
                             )
-                        if rel_from_slot and rel_from_slot not in induced_slots:
-                            issues.append(
-                                KgAnnotationIssue(
-                                    code="KG_MISSING_SLOT_REF",
-                                    severity=KgLintSeverity.ERROR,
-                                    schema_path=sp_str,
-                                    element=f"{cls_name}.kg_relation_from_slot",
-                                    message=f"kg_relation_from_slot '{rel_from_slot}' does not exist on '{cls_name}'.",
-                                )
-                            )
+                        )
 
                 if "kg_prop_map" in kg_cls_anns:
                     parsed_pm, err_pm = _parse_structured_yaml(kg_cls_anns["kg_prop_map"])
@@ -1015,6 +1261,26 @@ def validate_kg_annotations(
                                 message=f"Invalid kg_relation_direction '{rdir}' (expected 'in' or 'out').",
                             )
                         )
+
+                if "kg_endpoint" in kg_s_anns:
+                    ep_val = str(kg_s_anns["kg_endpoint"]).strip().lower()
+                    if ep_val not in VALID_ENDPOINTS:
+                        issues.append(
+                            KgAnnotationIssue(
+                                code="KG_INVALID_ENDPOINT",
+                                severity=KgLintSeverity.ERROR,
+                                schema_path=sp_str,
+                                element=f"{cls_name}.{s_name}.kg_endpoint",
+                                message=f"Invalid kg_endpoint '{ep_val}' (expected 'from' or 'to').",
+                            )
+                        )
+
+                if "kg_from_target" in kg_s_anns:
+                    for s_ft in _parse_target_list(kg_s_anns["kg_from_target"]):
+                        _verify_target(s_ft, f"{cls_name}.{s_name}.kg_from_target", sp_str, "kg_from_target")
+                if "kg_to_target" in kg_s_anns:
+                    for s_tt in _parse_target_list(kg_s_anns["kg_to_target"]):
+                        _verify_target(s_tt, f"{cls_name}.{s_name}.kg_to_target", sp_str, "kg_to_target")
 
                 if "kg_target" in kg_s_anns:
                     s_targets = _parse_target_list(kg_s_anns["kg_target"])

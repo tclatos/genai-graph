@@ -35,8 +35,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
+from langchain_core.vectorstores import InMemoryVectorStore
 from loguru import logger
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from genai_graph.kg.reconcile.registry import (
     RESOLUTION_EDGE_COLUMNS,
@@ -51,6 +54,20 @@ if TYPE_CHECKING:
 GroundingStatus = Literal["GROUNDED", "AMBIGUOUS", "CANDIDATES", "UNGROUNDED"]
 
 _METRIC_KEYS = ("checked", "grounded", "ambiguous", "candidates", "ungrounded", "candidate_edges")
+
+
+class CallableEmbeddingsAdapter(Embeddings):
+    """Adapter wrapping a Callable[[list[str]], list[list[float]]] into a LangChain Embeddings instance."""
+
+    def __init__(self, embed_fn: Callable[[list[str]], list[list[float]]]) -> None:
+        self._embed_fn = embed_fn
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._embed_fn(texts)
+
+    def embed_query(self, text: str) -> list[float]:
+        res = self._embed_fn([text])
+        return res[0] if res else []
 
 
 @dataclass
@@ -73,6 +90,7 @@ class ConceptIndex:
     lexical_choices: list[str] = field(default_factory=list)
     lexical_owner: list[int] = field(default_factory=list)
     vectors: list[list[float]] | None = None
+    vector_store: InMemoryVectorStore | None = None
 
 
 class ConceptGroundingPair(BaseModel):
@@ -154,12 +172,19 @@ def _compact_to_curie(raw: str, sv: Any) -> str:
 class ConceptGrounder(BaseModel):
     """Reconciler grounding mention columns onto a reference LinkML taxonomy."""
 
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     config: ConceptGrounderConfig
-    embedder: Callable[[list[str]], list[list[float]]] | None = None
+    embedder: Callable[[list[str]], list[list[float]]] | Embeddings | None = None
 
     _index: ConceptIndex | None = PrivateAttr(default=None)
     _index_failed: bool = PrivateAttr(default=False)
-    _resolved_embedder: Callable[[list[str]], list[list[float]]] | None = PrivateAttr(default=None)
+    _resolved_embeddings: Embeddings | None = PrivateAttr(default=None)
+
+    @property
+    def _resolved_embedder(self) -> Callable[[list[str]], list[list[float]]] | None:
+        embs = self._get_embeddings()
+        return embs.embed_documents if embs is not None else None
 
     @property
     def name(self) -> str:
@@ -282,9 +307,7 @@ class ConceptGrounder(BaseModel):
                 label=entry.label,
                 description=entry.description,
                 score=score,
-                method=(
-                    "RETRIEVAL_GROUNDING" if score >= self.config.ground_threshold else "RETRIEVAL_CANDIDATE"
-                ),
+                method=("RETRIEVAL_GROUNDING" if score >= self.config.ground_threshold else "RETRIEVAL_CANDIDATE"),
                 matched_on=matched_on,
             )
             for entry, score, matched_on in scored[:limit]
@@ -362,24 +385,38 @@ class ConceptGrounder(BaseModel):
     # Retrieval tiers
     # ------------------------------------------------------------------
 
-    def _get_embedder(self) -> Callable[[list[str]], list[list[float]]] | None:
+    def _get_embeddings(self) -> Embeddings | None:
+        """Resolve a LangChain Embeddings instance from injected embedder or genai-tk embeddings factory."""
+        if self._resolved_embeddings is not None:
+            return self._resolved_embeddings
         if self.embedder is not None:
-            return self.embedder
-        if self._resolved_embedder is None and self.config.embeddings_id:
+            if isinstance(self.embedder, Embeddings):
+                self._resolved_embeddings = self.embedder
+            else:
+                self._resolved_embeddings = CallableEmbeddingsAdapter(self.embedder)
+            return self._resolved_embeddings
+        if self.config.embeddings_id:
             try:
-                from genai_graph.kg.embeddings_handler import EmbeddingsHandler
+                from genai_tk.core.factories.embeddings_factory import get_embeddings
 
-                handler = EmbeddingsHandler(embeddings_id=self.config.embeddings_id)
-                self._resolved_embedder = handler.compute_embeddings_batch
+                self._resolved_embeddings = get_embeddings(
+                    embeddings=self.config.embeddings_id,
+                    cache_embeddings=True,
+                )
             except Exception as exc:
-                logger.warning(f"ConceptGrounder: embedder init failed ({exc}); using lexical retrieval")
-        return self._resolved_embedder
+                logger.warning(f"ConceptGrounder: embeddings init failed ({exc}); using lexical retrieval")
+        return self._resolved_embeddings
+
+    def _get_embedder(self) -> Callable[[list[str]], list[list[float]]] | None:
+        """Backward-compatible callable embedder getter."""
+        embs = self._get_embeddings()
+        return embs.embed_documents if embs is not None else None
 
     def _retrieve(self, mention: str, index: ConceptIndex) -> list[tuple[ConceptEntry, float, str]]:
-        embedder = self._get_embedder()
-        if embedder is not None:
+        embeddings = self._get_embeddings()
+        if embeddings is not None:
             try:
-                return self._vector_retrieve(mention, index, embedder)
+                return self._vector_retrieve(mention, index, embeddings)
             except Exception as exc:
                 logger.warning(f"ConceptGrounder: vector retrieval failed ({exc}); falling back to lexical")
         return self._lexical_retrieve(mention, index)
@@ -388,21 +425,40 @@ class ConceptGrounder(BaseModel):
         self,
         mention: str,
         index: ConceptIndex,
-        embedder: Callable[[list[str]], list[list[float]]],
+        embeddings: Embeddings,
     ) -> list[tuple[ConceptEntry, float, str]]:
-        import numpy as np
-
-        if index.vectors is None:
-            index.vectors = embedder(["; ".join([*e.texts, e.description]).strip("; ") for e in index.entries])
-        mat = np.asarray(index.vectors, dtype=float)
-        query = np.asarray(embedder([mention])[0], dtype=float)
-        query_norm = float(np.linalg.norm(query))
-        if mat.size == 0 or query_norm == 0.0:
+        """Top-K semantic retrieval using LangChain InMemoryVectorStore."""
+        if not index.entries:
             return []
-        mat_norms = np.linalg.norm(mat, axis=1)
-        sims = (mat @ query) / np.where(mat_norms == 0.0, 1.0, mat_norms * query_norm)
-        order = np.argsort(-sims)[: self.config.top_k]
-        return [(index.entries[int(i)], float(sims[int(i)]), "vector") for i in order if float(sims[int(i)]) > 0.0]
+
+        if index.vector_store is None:
+            docs = [
+                Document(
+                    id=e.curie,
+                    page_content="; ".join([*e.texts, e.description]).strip("; "),
+                    metadata={"curie": e.curie},
+                )
+                for e in index.entries
+            ]
+            index.vector_store = InMemoryVectorStore.from_documents(docs, embedding=embeddings)
+
+        # Check for zero / empty vector to prevent cosine similarity zero-division NaN in InMemoryVectorStore
+        query_vec = embeddings.embed_query(mention)
+        if not query_vec or not any(query_vec):
+            return []
+
+        try:
+            hits = index.vector_store.similarity_search_with_score_by_vector(query_vec, k=self.config.top_k)
+        except Exception as exc:
+            logger.debug(f"ConceptGrounder: vector search failed ({exc})")
+            return []
+
+        out: list[tuple[ConceptEntry, float, str]] = []
+        for doc, score in hits:
+            curie = str(doc.metadata.get("curie", doc.id))
+            if score > 0.0 and curie in index.curie_to_entry:
+                out.append((index.curie_to_entry[curie], float(score), "vector"))
+        return out
 
     def _lexical_retrieve(self, mention: str, index: ConceptIndex) -> list[tuple[ConceptEntry, float, str]]:
         from rapidfuzz import fuzz, process
@@ -419,7 +475,7 @@ class ConceptGrounder(BaseModel):
         return [(index.entries[owner], score, f"lexical:{matched}") for owner, (score, matched) in ranked]
 
     # ------------------------------------------------------------------
-    # Graph writes
+    # Graph writes & Batch Delegation
     # ------------------------------------------------------------------
 
     def _ensure_tables(self, backend: KgBackend) -> None:
@@ -467,6 +523,11 @@ class ConceptGrounder(BaseModel):
             return metrics
 
         self._ensure_columns(backend, pair)
+
+        concepts_to_upsert: dict[str, GroundingCandidate] = {}
+        candidate_edges: list[dict[str, Any]] = []
+        node_updates: list[dict[str, Any]] = []
+
         for row in df.to_dict("records"):
             pks = extract_string_values(row.get("pk"))
             mentions = extract_string_values(row.get("mention"))
@@ -476,52 +537,173 @@ class ConceptGrounder(BaseModel):
             metrics["checked"] += 1
             decisions = [(m, self.ground(m)) for m in mentions]
             grounded_hits = {
-                d.grounded.curie: d.grounded
-                for _, d in decisions
-                if d.status == "GROUNDED" and d.grounded is not None
+                d.grounded.curie: d.grounded for _, d in decisions if d.status == "GROUNDED" and d.grounded is not None
             }
             has_ambiguous = any(d.status == "AMBIGUOUS" for _, d in decisions)
             if len(grounded_hits) == 1 and not has_ambiguous and all(d.status == "GROUNDED" for _, d in decisions):
                 hit = next(iter(grounded_hits.values()))
                 metrics["grounded"] += 1
-                self._upsert_concept(backend, hit)
-                self._write_node_fields(backend, pair, pk, curie=hit.curie, score=hit.score, status="GROUNDED")
+                concepts_to_upsert[hit.curie] = hit
+                node_updates.append({"opk": pk, "curie": hit.curie, "score": hit.score, "status": "GROUNDED"})
             elif has_ambiguous or len(grounded_hits) > 1:
                 metrics["ambiguous"] += 1
                 edges = 0
                 for m, d in decisions:
-                    if d.status == "GROUNDED" and d.grounded is not None:
-                        edges += self._write_candidates(backend, pair, pk, m, [d.grounded])
-                    elif d.candidates:
-                        edges += self._write_candidates(backend, pair, pk, m, d.candidates)
+                    cands = [d.grounded] if (d.status == "GROUNDED" and d.grounded is not None) else d.candidates
+                    for cand in cands:
+                        concepts_to_upsert[cand.curie] = cand
+                        candidate_edges.append(
+                            {
+                                "opk": pk,
+                                "curie": cand.curie,
+                                "label": m,
+                                "matched_on": cand.matched_on,
+                                "method": cand.method,
+                                "score": float(cand.score),
+                            }
+                        )
+                        edges += 1
                 metrics["candidate_edges"] += edges
-                self._write_node_fields(backend, pair, pk, status="AMBIGUOUS")
+                node_updates.append({"opk": pk, "status": "AMBIGUOUS"})
             elif any(d.status == "CANDIDATES" or d.status == "GROUNDED" for _, d in decisions):
                 metrics["candidates"] += 1
                 edges = 0
                 for m, d in decisions:
-                    if d.status == "GROUNDED" and d.grounded is not None:
-                        edges += self._write_candidates(backend, pair, pk, m, [d.grounded])
-                    elif d.candidates:
-                        edges += self._write_candidates(backend, pair, pk, m, d.candidates)
+                    cands = [d.grounded] if (d.status == "GROUNDED" and d.grounded is not None) else d.candidates
+                    for cand in cands:
+                        concepts_to_upsert[cand.curie] = cand
+                        candidate_edges.append(
+                            {
+                                "opk": pk,
+                                "curie": cand.curie,
+                                "label": m,
+                                "matched_on": cand.matched_on,
+                                "method": cand.method,
+                                "score": float(cand.score),
+                            }
+                        )
+                        edges += 1
                 metrics["candidate_edges"] += edges
-                self._write_node_fields(backend, pair, pk, status="CANDIDATES")
+                node_updates.append({"opk": pk, "status": "CANDIDATES"})
             else:
                 metrics["ungrounded"] += 1
-                self._write_node_fields(backend, pair, pk, status="UNGROUNDED")
+                node_updates.append({"opk": pk, "status": "UNGROUNDED"})
+
+        # Flush batched operations
+        self._batch_upsert_concepts(backend, list(concepts_to_upsert.values()))
+        self._batch_write_candidates(backend, pair, candidate_edges)
+        self._batch_write_node_fields(backend, pair, node_updates)
+
         return metrics
 
-    def _upsert_concept(self, backend: KgBackend, candidate: GroundingCandidate) -> None:
+    def _batch_upsert_concepts(self, backend: KgBackend, candidates: list[GroundingCandidate]) -> None:
+        """Upsert GroundedConcept nodes in a single batched query."""
+        if not candidates:
+            return
+        batch = [{"curie": c.curie, "label": c.label, "description": c.description} for c in candidates]
         query = (
-            f"MERGE (c:{self.config.concept_label} {{id: $curie}}) SET c.label = $label, c.description = $description"
+            f"UNWIND $batch AS item MERGE (c:{self.config.concept_label} {{id: item.curie}}) "
+            "SET c.label = item.label, c.description = item.description"
         )
         try:
-            backend.execute(
-                query,
-                {"curie": candidate.curie, "label": candidate.label, "description": candidate.description},
-            )
+            backend.execute(query, {"batch": batch})
         except Exception as exc:
-            logger.debug(f"ConceptGrounder: concept upsert failed for {candidate.curie}: {exc}")
+            logger.debug(f"ConceptGrounder: batch concept upsert failed ({exc}); falling back to sequential")
+            for item in batch:
+                try:
+                    backend.execute(
+                        f"MERGE (c:{self.config.concept_label} {{id: $curie}}) SET c.label = $label, c.description = $description",
+                        item,
+                    )
+                except Exception as indiv_exc:
+                    logger.debug(f"ConceptGrounder: individual concept upsert failed for {item['curie']}: {indiv_exc}")
+
+    def _batch_write_candidates(
+        self,
+        backend: KgBackend,
+        pair: ConceptGroundingPair,
+        edges: list[dict[str, Any]],
+    ) -> int:
+        """Write candidate edges in a single batched query."""
+        if not edges:
+            return 0
+        query = (
+            f"UNWIND $batch AS item MATCH (o:{pair.node_label} {{{pair.node_pk}: item.opk}}), "
+            f"(c:{self.config.concept_label} {{id: item.curie}}) "
+            f"MERGE (o)-[r:{self.config.candidate_rel}]->(c) "
+            "SET r.label = item.label, r.matched_on = item.matched_on, r.method = item.method, r.score = item.score"
+        )
+        try:
+            backend.execute(query, {"batch": edges})
+            return len(edges)
+        except Exception as exc:
+            logger.debug(f"ConceptGrounder: batch candidate edge write failed ({exc}); falling back to sequential")
+            written = 0
+            for item in edges:
+                try:
+                    backend.execute(
+                        f"MATCH (o:{pair.node_label} {{{pair.node_pk}: $opk}}), (c:{self.config.concept_label} {{id: $curie}}) "
+                        f"MERGE (o)-[r:{self.config.candidate_rel}]->(c) "
+                        "SET r.label = $label, r.matched_on = $matched_on, r.method = $method, r.score = $score",
+                        item,
+                    )
+                    written += 1
+                except Exception as indiv_exc:
+                    logger.debug(
+                        f"ConceptGrounder: individual candidate edge write failed {item.get('opk')}->{item.get('curie')}: {indiv_exc}"
+                    )
+            return written
+
+    def _batch_write_node_fields(
+        self,
+        backend: KgBackend,
+        pair: ConceptGroundingPair,
+        updates: list[dict[str, Any]],
+    ) -> None:
+        """Write resolution / status fields to observation nodes in batches grouped by updated column keys."""
+        if not updates:
+            return
+
+        resolved_updates: list[dict[str, Any]] = []
+        for u in updates:
+            entry: dict[str, Any] = {"opk": u["opk"]}
+            if "curie" in u and pair.curie_field:
+                entry[pair.curie_field] = u["curie"]
+            if "score" in u and pair.score_field:
+                entry[pair.score_field] = float(u["score"])
+            if "status" in u and pair.status_field:
+                entry[pair.status_field] = u["status"]
+            resolved_updates.append(entry)
+
+        by_cols: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+        for ru in resolved_updates:
+            cols = tuple(sorted(k for k in ru if k != "opk"))
+            if cols:
+                by_cols.setdefault(cols, []).append(ru)
+
+        for cols, batch in by_cols.items():
+            set_clauses = [f"o.{col} = item.{col}" for col in cols]
+            query = (
+                f"UNWIND $batch AS item MATCH (o:{pair.node_label} {{{pair.node_pk}: item.opk}}) "
+                f"SET {', '.join(set_clauses)}"
+            )
+            try:
+                backend.execute(query, {"batch": batch})
+            except Exception as exc:
+                logger.debug(f"ConceptGrounder: batch node field write failed ({exc}); falling back to sequential")
+                indiv_sets = [f"o.{col} = ${col}" for col in cols]
+                indiv_query = f"MATCH (o:{pair.node_label} {{{pair.node_pk}: $opk}}) SET {', '.join(indiv_sets)}"
+                for item in batch:
+                    try:
+                        backend.execute(indiv_query, item)
+                    except Exception as indiv_exc:
+                        logger.debug(
+                            f"ConceptGrounder: individual node field write failed for {item.get('opk')}: {indiv_exc}"
+                        )
+
+    def _upsert_concept(self, backend: KgBackend, candidate: GroundingCandidate) -> None:
+        """Upsert a single GroundedConcept node (maintained for compatibility)."""
+        self._batch_upsert_concepts(backend, [candidate])
 
     def _write_candidates(
         self,
@@ -531,31 +713,20 @@ class ConceptGrounder(BaseModel):
         mention: str,
         candidates: list[GroundingCandidate],
     ) -> int:
-        written = 0
-        for candidate in candidates:
-            self._upsert_concept(backend, candidate)
-            query = (
-                f"MATCH (o:{pair.node_label} {{{pair.node_pk}: $opk}}), "
-                f"(c:{self.config.concept_label} {{id: $curie}}) "
-                f"MERGE (o)-[r:{self.config.candidate_rel}]->(c) "
-                "SET r.label = $label, r.matched_on = $matched_on, r.method = $method, r.score = $score"
-            )
-            try:
-                backend.execute(
-                    query,
-                    {
-                        "opk": pk,
-                        "curie": candidate.curie,
-                        "label": mention,
-                        "matched_on": candidate.matched_on,
-                        "method": candidate.method,
-                        "score": float(candidate.score),
-                    },
-                )
-                written += 1
-            except Exception as exc:
-                logger.debug(f"ConceptGrounder: candidate edge write failed {pk}->{candidate.curie}: {exc}")
-        return written
+        """Write candidate edges for a single mention (maintained for compatibility)."""
+        self._batch_upsert_concepts(backend, candidates)
+        edges = [
+            {
+                "opk": pk,
+                "curie": c.curie,
+                "label": mention,
+                "matched_on": c.matched_on,
+                "method": c.method,
+                "score": float(c.score),
+            }
+            for c in candidates
+        ]
+        return self._batch_write_candidates(backend, pair, edges)
 
     def _write_node_fields(
         self,
@@ -566,21 +737,12 @@ class ConceptGrounder(BaseModel):
         score: float | None = None,
         status: str | None = None,
     ) -> None:
-        sets: list[str] = []
-        params: dict[str, Any] = {"opk": pk}
-        if curie is not None and pair.curie_field:
-            sets.append(f"o.{pair.curie_field} = $curie")
-            params["curie"] = curie
-        if score is not None and pair.score_field:
-            sets.append(f"o.{pair.score_field} = $score")
-            params["score"] = float(score)
-        if status is not None and pair.status_field:
-            sets.append(f"o.{pair.status_field} = $status")
-            params["status"] = status
-        if not sets:
-            return
-        query = f"MATCH (o:{pair.node_label} {{{pair.node_pk}: $opk}}) SET " + ", ".join(sets)
-        try:
-            backend.execute(query, params)
-        except Exception as exc:
-            logger.debug(f"ConceptGrounder: node field write failed for {pk}: {exc}")
+        """Write node fields for a single node (maintained for compatibility)."""
+        update: dict[str, Any] = {"opk": pk}
+        if curie is not None:
+            update["curie"] = curie
+        if score is not None:
+            update["score"] = score
+        if status is not None:
+            update["status"] = status
+        self._batch_write_node_fields(backend, pair, [update])

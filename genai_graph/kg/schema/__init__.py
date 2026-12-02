@@ -31,6 +31,9 @@ from genai_graph.kg.schema.doc_generator import (
 )
 from genai_graph.kg.schema.epistemic import (
     EPISTEMIC_SCHEMA_PATH,
+    GroundedConcept,
+    create_candidate_concept_relation,
+    create_grounded_concept_node,
     epistemic_schema_path,
 )
 from genai_graph.kg.schema.kg_annotations_lint import (
@@ -59,6 +62,7 @@ __all__ = [
     "GraphRegistry",
     "GraphRelation",
     "GraphSchema",
+    "GroundedConcept",
     "KgAnnotationIssue",
     "KgAnnotationsLintReport",
     "KgLintSeverity",
@@ -71,6 +75,8 @@ __all__ = [
     "build_model_field_map",
     "compile_schema",
     "compute_excluded_fields",
+    "create_candidate_concept_relation",
+    "create_grounded_concept_node",
     "deduce_node_field_paths",
     "deduce_relation_field_paths",
     "epistemic_schema_path",

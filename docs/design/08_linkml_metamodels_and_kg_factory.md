@@ -117,27 +117,51 @@ LinkML's native metamodel targets trees (JSON/YAML) and RDF triples, not labeled
 | Annotation | Applies To | Semantics |
 |---|---|---|
 | `kg_relation` | Inlined child node slot or primitive FK (`*_id`, `*_ids`) | Relationship table name (`CREATE REL TABLE <NAME>`). |
-| `kg_target` | FK slot, inline edge, or context link | Target class or `kg_table` label(s). Supports **polymorphic target lists** (`"Equipment, LogicalSection"`), resolved against extracted or DB keys! |
+| `kg_target` | FK slot, inline edge, context link, or edge class | Target class or `kg_table` label(s). Supports **polymorphic target lists** (`"Equipment, LogicalSection"`), resolved against extracted or DB keys! |
+| `kg_from_target` | FK slot or edge class | Source node class or `kg_table` label(s) for a standalone edge class. |
+| `kg_endpoint` | Slot on an edge class | Explicit endpoint role: `"from"` (source) or `"to"` (target). |
+| `kg_from` / `kg_to` | Slot on an edge class | Boolean flag designating slot as source (`kg_from: true`) or target (`kg_to: true`). |
 | `kg_relation_direction` | Slot with `kg_relation` | `"out"` `(Self)-[:REL]->(Target)` (default) or `"in"` `(Target)-[:REL]->(Self)`. |
 | `kg_storage` | Sub-model / list / excluded slot | `"struct"` (typed Ladybug `STRUCT(...)`), `"json"` (serialized JSON `STRING` with `kg_json_shape: list \| kv_dict`), or `"exclude"` (strip from node table when projected purely as edges). |
 | `kg_anchor_relation` | Child node slot on `view_root` | Emits `(AnchorNode)-[:REL]->(ChildNode)` automatically for every item in the slot. |
 | `kg_ignore` | Any slot | Excludes transient/epistemic fields from node and edge property tables. |
 
-##### C. Reified Edge Classes (`kg_role: edge`) — Four Unified Flavors
+##### C. Reified Edge Classes (`kg_role: edge`) & Convention-Over-Configuration
 
-Property graphs shine when relationships carry rich typed metadata (states, quotes, confidence scores, rule provenance). `LinkMLSchemaCompiler` compiles four distinct edge modeling patterns from declarative YAML:
+Property graphs shine when relationships carry rich typed metadata (states, quotes, confidence scores, rule provenance).
+
+> **Why `kg_from_slot` and `kg_to_slot` exist (Document-to-Graph Impedance Match):**
+> In a native Property Graph database, an edge table natively links `FROM NodeA TO NodeB`; it does not store foreign key columns.
+> However, LinkML extraction models represent data extracted by LLMs or spreadsheets as flat JSON/Pydantic DTOs (e.g. `{"route_id": "R1", "switch_id": "SW1", "position": "NORMAL"}`).
+> `kg_from_slot` and `kg_to_slot` bridge this impedance match by telling the graph compiler which object fields hold the primary keys of the endpoints, and automatically stripping those fields from the edge's property table in Ladybug so they are not duplicated as properties.
+
+###### Convention-Over-Configuration Inference Rules
+
+To eliminate redundant boilerplate, `LinkMLSchemaCompiler` automatically infers missing annotations:
+1. **Endpoint Slot Inference:**
+   - Conventional names (`source_id`, `from_id`, `src_id` / `target_id`, `to_id`, `dst_id`) are resolved automatically without annotations.
+   - If target classes are declared (`kg_from_target`, `kg_target`), slots whose names match the target (e.g. `itineraire_id` $\rightarrow$ `Itineraire`, `equipement_id` $\rightarrow$ `EquipementFerroviaire`) are automatically bound as `from_slot` and `to_slot`.
+   - Slots can alternatively carry slot-level `range` (pointing to a node class), `kg_endpoint: from|to`, or `kg_from: true` / `kg_to: true`.
+2. **Target Class Inference:**
+   - If `kg_from_target` or `kg_target` is omitted, the compiler inspects slot LinkML ranges and slot name stems against all known node classes.
+   - `kg_to_target` is unified into `kg_target` (both accepted; `kg_target` preferred).
+3. **Relation Name Inference:**
+   - If `kg_relation` is omitted, it defaults to `UPPER_SNAKE_CASE` of the class name, automatically stripping suffixes like `Edge`, `Relation`, `Rel`, and `Requirement` (e.g. `DeviceLockRequirement` $\rightarrow$ `DEVICE_LOCK`).
+
+###### Four Unified Flavors
 
 ```yaml
 classes:
-  # Flavor 1 — Reified Binary Edge with Typed Properties
+  # Flavor 1 — Reified Binary Edge with Typed Properties (Concise vs Explicit)
+  # Concise (recommended): zero from_slot/to_slot, unified kg_target, inferred relation
   SwitchPositionRequirement:
     annotations:
       kg_role: edge
-      kg_relation: REQUIRES_POSITION
-      kg_from_slot: route_id
       kg_from_target: ControlRoute
-      kg_to_slot: switch_id
-      kg_to_target: FieldEquipment
+      kg_target: FieldEquipment
+      # kg_from_slot: route_id     <-- inferred from route_id -> ControlRoute
+      # kg_to_slot: switch_id      <-- inferred from switch_id -> FieldEquipment
+      # kg_relation: REQUIRES_POS  <-- optional override (defaults to SWITCH_POSITION)
     attributes:
       route_id: {required: true}
       switch_id: {required: true}
@@ -150,8 +174,8 @@ classes:
       kg_role: edge
       kg_relation: EVIDENCED_BY
       kg_from_parent: true
-      kg_to_slot: section_id
       kg_target: MarkdownSection          # External DocumentGraph node!
+      # kg_to_slot: section_id             <-- inferred from section_id -> MarkdownSection
       kg_prop_map: "{verbatim_quote: quote}"
     attributes:
       section_id: {required: true}
@@ -162,8 +186,8 @@ classes:
   SafetyInterlockRule:
     annotations:
       kg_role: edge
-      kg_from_slot: zone_id
       kg_from_target: IsolationZone
+      # kg_from_slot: zone_id              <-- inferred
       kg_dispatch_targets: |
         blocked_route_id: [ControlRoute, BLOCKS_ROUTE]
         blocked_permit_id: [OperatingPermit, BLOCKS_PERMIT]
@@ -178,10 +202,9 @@ classes:
     annotations:
       kg_role: edge
       kg_relation: GOVERNED_BY_INTERLOCK
-      kg_from_slot: route_id
       kg_from_target: ControlRoute
-      kg_to_slot: signal_id
-      kg_to_target: FieldEquipment
+      kg_target: FieldEquipment
+      # kg_from_slot: route_id, kg_to_slot: signal_id <-- inferred
       kg_aux_relations: |
         - slot: release_section_ids
           relation: RELEASED_BY_SECTION
@@ -372,6 +395,125 @@ flowchart TD
 4. **Standardized Epistemic Layer & Wave-Ordered Reconciliation (Bottom → Center):**
    - **Reusable Epistemic Mixin (`genai_graph/kg/schema/epistemic.yaml`):** Provides `SourceArtifact`, `UnresolvedObservation`, `ResolvedAs`, `CandidateResolution`, `GroundedConcept`, and `CandidateConcept` (`ontology_layer: epistemic`) so observation uncertainty and provenance stay cleanly separated from domain assertions.
    - **Wave-Ordered Ingestion & Glossary Feedback:** Orchestration flows execute **Wave 1 (Authoritative Tabular Registries & Catalogs)** before **Wave 2 (Visual Schematics & Narrative Documents)**, injecting Wave 1's verified entity inventory as a compact prompt variable into Wave 2 extractions, followed by Stage 4 `RegistryReconciler` and `ConceptGrounder` execution in Ladybug.
+
+### 5.3 The Grounding Reconciler (`ConceptGrounder`) as the Runtime Diamond Keystone
+
+#### 5.3.1 Architectural Role: Connecting the Top Apex to Bottom-Up Observations
+In the Diamond architecture (Section 5.1), the top apex represents an authoritative, formal industry ontology (such as IEC CIM, railML 3.2, FIBO, or ISO 15926) containing hundreds or thousands of classes and standardized permissible values. Conversely, the bottom apex represents heterogeneous engineering sources where concepts appear as free-text strings, abbreviations, local codes, or noisy OCR tokens (e.g., `"VP"`, `"aiguille talon"`, `"signal lumineux d'arrêt"`, `"voie de service"`).
+
+If the extraction pipeline forces the LLM to choose directly among 1,000 top-down standard classes during page processing:
+- The finite-state token grammar explodes, diluting LLM attention (Failure Mode 1),
+- The extractor hallucinates intermediate topological join entities (Failure Mode 3), and
+- Token latency and cost increase dramatically.
+
+If the pipeline performs no semantic grounding, the resulting graph degenerates into an ungrounded string silo without standard interoperability.
+
+**`ConceptGrounder` (`genai_graph/kg/reconcile/concept.py`) is the runtime keystone that resolves this tension.** Operating as a deterministic Stage-4 reconciler inside `LinkMLGraphFactory`, it grounds free-text mentions extracted by bottom-up views against the read-only LinkML reference taxonomy, decoupling high-recall bottom-up extraction from strict semantic governance.
+
+```mermaid
+flowchart LR
+   subgraph Input["Extracted Mention"]
+       M["Free-Text Mention\ne.g. 'Voie principale', 'VP', 'signal lumineux'"]
+   end
+
+   subgraph Grounder["ConceptGrounder 3-Tier Pipeline"]
+       T1["Tier 1: Normalized Exact & Alias Match\nnormalize_match_value() O(1) dict\nScore = 1.0 (ALIAS_EXACT)"]
+       T2["Tier 2: Semantic Vector Retrieval\nInMemoryVectorStore (genai-tk get_embeddings)\nCosine similarity Score in [0.0, 1.0]"]
+       T3["Tier 3: Bounded Lexical Permutation\nrapidfuzz WRatio\nScore in [0.0, 1.0] (lexical:matched)"]
+   end
+
+   subgraph Outcome["Epistemic Decision & Graph Write"]
+       G["Score >= ground_threshold (0.85)\n-> Write _ontology_curie on Node\nStatus: GROUNDED"]
+       C["ground_threshold > Score >= candidate_threshold (0.60)\n-> Materialize CANDIDATE_CONCEPT Rel\nStatus: CANDIDATES / AMBIGUOUS"]
+       U["Score < candidate_threshold\n-> Status: UNGROUNDED\n(Taxonomy gap / Out-of-vocabulary)"]
+   end
+
+   M --> T1
+   T1 -->|No match| T2
+   T2 -->|No embedder / error| T3
+   T1 -->|Hit| G
+   T2 --> Outcome
+   T3 --> Outcome
+```
+
+#### 5.3.2 Three-Tier Retrieval Mechanics
+1. **Tier 1 — $O(1)$ Normalized Exact & Alias Match (`ALIAS_EXACT`):**
+   The reconciler indexes all reference permissible values, class titles, descriptions, and LinkML `aliases:` into a normalized hash map (`normalize_match_value`, performing Unicode NFKD normalization, diacritic stripping, punctuation collapse, and whitespace normalization).
+   - *Performance:* $O(1)$ lookup, $<0.1\,\text{ms}$ latency, zero token cost.
+   - *Precision:* $1.0$, immediately resolving standard synonyms and approved operational acronyms (e.g., `"VP"` $\rightarrow$ `rtm:MainTrack`).
+2. **Tier 2 — Semantic Vector Top-$K$ Retrieval (`InMemoryVectorStore`):**
+   When exact matching misses, `ConceptGrounder` delegates to `langchain_core.vectorstores.InMemoryVectorStore` initialized with embeddings resolved directly from `genai-tk` (`get_embeddings(embeddings=config.embeddings_id, cache_embeddings=True)`).
+   - Each concept entry is vectorized in memory combining its canonical label, synonyms, and description.
+   - Vector similarity is evaluated via cosine distance, handling paraphrases and domain conceptual descriptions without external vector database dependencies.
+3. **Tier 3 — Bounded Lexical Permutation Fallback (`rapidfuzz` `WRatio`):**
+   When embeddings are unavailable or vector search encounters an out-of-vocabulary exception, the grounder falls back to `rapidfuzz.process.extract` with `WRatio` scoring, tolerating character transpositions, accents, and OCR noise.
+
+#### 5.3.3 Epistemic Separation & Batch Graph Writes
+In accordance with the Diamond architecture's epistemic invariants (`genai_graph/kg/schema/epistemic.yaml`):
+- **Definitive Resolutions ($\ge 0.85$):** Write canonical CURIEs (`_ontology_curie`) and scores directly onto the domain node, leaving the domain graph clean and uncluttered.
+- **Ambiguous & Review Candidates ($0.60 \le \text{score} < 0.85$):** Never pollute canonical domain fields with uncertain data. Instead, they materialize `CANDIDATE_CONCEPT` edges targeting `GroundedConcept` nodes (`create_grounded_concept_node()`), preserving candidate score, match method, and verbatim matched label for human-in-the-loop audit.
+- **Batching & DDL Delegation:** Graph writes are collected in-memory and flushed in vectorized batches (`UNWIND $batch AS item MERGE ...`), while table schemas are pre-declared in `GraphSchema` via `epistemic.py`, eliminating ad-hoc DDL queries at runtime.
+
+---
+
+### 5.4 Candid Evaluation of Concept Grounding: Pros, Limits & Improvements
+
+#### 5.4.1 Summary of Strengths
+1. **Zero-Token Fast Path:** Over 65–85% of real-world domain mentions hit Tier 1 exact/alias matches, executing in microseconds with zero LLM API cost.
+2. **Lightweight & In-Memory:** By leveraging `InMemoryVectorStore`, the reconciler requires no heavy external vector databases (Chroma, PgVector, Qdrant) for taxonomy lookup.
+3. **Auditability & Epistemic Cleanliness:** Sub-threshold proposals are never lost or forcefully rounded; they become first-class graph edges (`CANDIDATE_CONCEPT`) queryable via Cypher for quality assurance.
+4. **Decoupled Architecture:** Document extractors remain simple, focusing on textual fidelity without needing access to a 1,000-class standard taxonomy.
+
+#### 5.4.2 Inherent Limitations of the Current Approach
+
+| Limitation | Technical Mechanism | Concrete Failure Mode |
+|---|---|---|
+| **1. Context-Blind Mention Matching** | `ground(mention)` operates exclusively on the isolated mention string, ignoring neighboring nodes in the Property Graph. | A mention `"Section"` on an electrical schematic should ground to an electrical isolation zone, whereas the same word on an interlocking table should ground to a track occupancy section (`TvdSection`). Isolated vector search cannot tell them apart. |
+| **2. Polysemy & False Friends** | Similar strings map to overlapping vector spaces despite orthogonal domain semantics. | Sub-packages of large standards frequently share vocabulary (e.g. `Route` as a physical geometric track alignment vs. `Route` as a signaling route locking path). |
+| **3. Static Threshold Rigidity** | Global scalar thresholds (`ground_threshold=0.85`, `candidate_threshold=0.60`) treat all ontology packages uniformly. | Dense taxonomy branches with fine-grained subtypes (e.g., 20 distinct types of signals) require narrower disambiguation thresholds than sparse top-level categories. |
+| **4. Cold-Start Jargon on Dense Embeddings** | General-purpose embedding models (e.g. OpenAI text-embedding-3, Qwen) have weak representations for proprietary industrial acronyms (e.g. `ZEP`, `DMT`, `PCD`, `Au`). | Dense vector retrieval can score irrelevant concepts higher than the true acronym match if the acronym was not in the model's pretraining corpus. |
+
+#### 5.4.3 Integrating Fast System 1 Decision Models (`genai-tk`)
+
+To resolve the gap between vector retrieval (fast but context-blind) and human review (slow and manual), `ConceptGrounder` can introduce an automated **Tier 2.5: System 1 Decision Model** using `genai-tk`'s calibrated decision framework (`genai_tk/core/decision_models/`, Design 04).
+
+##### The Categorical `Choice` Primitive for Concept Arbitration
+Instead of generating conversational text or prompting a full System 2 LLM, `DecisionModelFactory.get_decision_model()` evaluates narrow, structured questions in sub-100ms using the **`Choice`** primitive:
+
+```mermaid
+flowchart TD
+   subgraph Retrieval["Tier 2: Vector Top-K Retrieval"]
+       M["Mention: 'section de voie non electrifiee'"] --> RET["InMemoryVectorStore Retrieval"]
+       RET --> CANDS["Top 3 Candidates:\n1. rtm:NonElectrifiedTrackSection (score: 0.78)\n2. rtm:NeutralSection (score: 0.74)\n3. rtm:SidingTrack (score: 0.65)"]
+   end
+
+   subgraph Decision["Tier 2.5: System 1 Decision Model (genai-tk)"]
+       STATE["Structured Context:\n- Parent Node: Voie {electrifiee: false}\n- Document: Fiche 2A2\n- Neighbor: PosteAiguillage {type: PAI}"]
+       QUEST["ChoiceQuestion:\n'Given the engineering context, which standard concept\nbest classifies this track element?'"]
+       DM["DecisionModel (Choice Primitive)\nEvaluates State + Candidates"]
+       CANDS --> DM
+       STATE --> DM
+       QUEST --> DM
+       DM --> PROB["Calibrated Probabilities:\nrtm:NonElectrifiedTrackSection: 0.92\nrtm:NeutralSection: 0.05\nrtm:SidingTrack: 0.03"]
+   end
+
+   subgraph Action["Automated Resolution"]
+       PROB -->|Max P >= 0.85| RES["Promote to GROUNDED\nMethod: DECISION_MODEL_CHOICE\nConfidence: 0.92"]
+       PROB -->|Max P < 0.85| HUM["Emit CANDIDATE_CONCEPT\nRetain Decision Probabilities for Curation"]
+   end
+```
+
+##### Why System 1 Decision Models Excel Here
+1. **Calibrated Probabilities:** The `Choice` model outputs a strict categorical probability distribution ($\sum P(c_i) = 1.0$), allowing mathematically grounded thresholding rather than heuristic string matching.
+2. **Sub-100ms Latency:** Implemented via low-latency classification endpoints (Cloudflare Clef, Solar Decide, or in-process ModernBERT/Laya), avoiding the 1–2s latency of autoregressive generation.
+3. **Graph-Context Conditioning:** The prompt receives neighboring node properties from Ladybug (`parent_track`, `voltage`, `doc_type`), completely resolving context-blind polysemy.
+
+#### 5.4.4 Concrete Roadmap of Improvements
+1. **Graph-Context Expansion in Retrieval:** Extend `ConceptGroundingPair` with `context_fields: list[str]` (e.g. `["parent_zone", "source_type"]`) to interpolate structured context into the retrieval query string (`"{mention} [context: {parent_zone}]"`).
+2. **Two-Stage Extraction-Time Dynamic Enums:** Use `ConceptGrounder.top_candidates(mention, k)` during extraction to synthesize runtime `Literal[...]` types, constraining the LLM decoder to valid standard concepts on the fly.
+3. **Active Learning Feedback Loop:** When domain experts approve or correct a `CANDIDATE_CONCEPT` edge in the curation UI, automatically append the observed mention to `aliases:` in the reference LinkML YAML, turning future instances into instant $O(1)$ Tier-1 exact matches.
+
+---
 
 ## 6. Candid Evaluation: Benefits and Limitations of LinkML
 

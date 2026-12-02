@@ -33,7 +33,7 @@ Prefer authoring schemas in LinkML YAML with `kg_*` annotations and compiling vi
   - `kg_extra_columns`, `kg_context_links`, `kg_anchor_slot`, `kg_discriminator_path` / `kg_discriminator_values`.
 - **Slot & Edge annotations:**
   - `kg_relation` + `kg_target`: turns inlined child slots or `*_id`/`*_ids` FKs into `CREATE REL TABLE` (supports polymorphic `"TypeA, TypeB"`).
-  - `kg_edge: true` (`kg_from_slot`, `kg_to_slot`, `kg_dispatch_targets`, `kg_aux_relations`, `kg_prop_map`): reified relationship classes with edge properties, XOR dispatch, and hyper-edges.
+  - `kg_edge: true` / `kg_role: edge`: reified relationship classes with edge properties, XOR dispatch, and hyper-edges. Endpoints (`kg_from_slot`, `kg_to_slot`, `kg_from_target`, `kg_target`) and `kg_relation` are inferred automatically by convention when omitted (`source_id`/`target_id`, matching `<target>_id` slot stems, or slot LinkML ranges).
   - `kg_storage: json` + `kg_json_shape: kv_dict`: stores structured sub-lists as JSON string columns.
 - **YAML syntax rule:** LinkML rejects nested dicts/lists under `annotations:`. Always wrap structured `kg_*` values (`kg_context_links`, `kg_dispatch_targets`, `kg_extra_columns`, `kg_prop_map`, `kg_aux_relations`) in `|` block scalars or quoted flow strings.
 - **Static CI checks:**

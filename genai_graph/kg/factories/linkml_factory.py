@@ -54,6 +54,7 @@ from genai_graph.kg.ingest.merge import (
 from genai_graph.kg.manager import KgManager
 from genai_graph.kg.reconcile import Reconciler, ReconcilerConfig, run_reconcilers
 from genai_graph.kg.schema.core import GraphNode, GraphRelation, GraphSchema, _normalize_key
+from genai_graph.kg.schema.kg_annotations_lint import infer_edge_endpoints
 
 # Generic / fallback enum values that should never overwrite a more specific enum value
 DEFAULT_GENERIC_ENUM_VALUES: frozenset[str] = frozenset(
@@ -695,7 +696,9 @@ class LinkMLSchemaCompiler:
                 tmpl = name_template
                 fb_tuple = tuple(c for c in fallback_candidates if c in induced_slots or c == key_from)
 
-                def _make_name_fn(_t: str = tmpl, _fb: tuple[str, ...] = fb_tuple) -> Callable[[dict[str, Any], str], str]:
+                def _make_name_fn(
+                    _t: str = tmpl, _fb: tuple[str, ...] = fb_tuple
+                ) -> Callable[[dict[str, Any], str], str]:
                     def _name_fn(data: dict[str, Any], node_type: str) -> str:
                         return _format_name_template(_t, data, _fb, f"{node_type}_unnamed")
 
@@ -975,20 +978,39 @@ class LinkMLSchemaCompiler:
             induced_slots = {s.name: s for s in sv.class_induced_slots(cls_name)}
 
             from_parent = _is_truthy(get_annotation_value(anns, "kg_from_parent"))
-            from_slot = get_annotation_value(anns, "kg_from_slot")
-            to_slot = get_annotation_value(anns, "kg_to_slot")
-            rel_name = get_annotation_value(anns, "kg_relation")
+            explicit_from_slot = get_annotation_value(anns, "kg_from_slot")
+            explicit_to_slot = get_annotation_value(anns, "kg_to_slot")
+            explicit_rel_name = get_annotation_value(anns, "kg_relation")
             rel_from_slot = get_annotation_value(anns, "kg_relation_from_slot")
 
-            from_targets = [
+            explicit_from_targets = [
                 class_to_table.get(t, t) for t in _parse_str_list(get_annotation_value(anns, "kg_from_target"))
             ]
-            to_targets = [
+            explicit_to_targets = [
                 class_to_table.get(t, t)
                 for t in _parse_str_list(
                     get_annotation_value(anns, "kg_to_target") or get_annotation_value(anns, "kg_target")
                 )
             ]
+
+            (
+                from_slot,
+                from_targets,
+                to_slot,
+                to_targets,
+                rel_name,
+            ) = infer_edge_endpoints(
+                cls_name=cls_name,
+                induced_slots=induced_slots,
+                class_to_table=class_to_table,
+                from_parent=from_parent,
+                explicit_from_slot=str(explicit_from_slot) if explicit_from_slot else None,
+                explicit_from_targets=explicit_from_targets or None,
+                explicit_to_slot=str(explicit_to_slot) if explicit_to_slot else None,
+                explicit_to_targets=explicit_to_targets or None,
+                explicit_relation=str(explicit_rel_name) if explicit_rel_name else None,
+                explicit_relation_from_slot=str(rel_from_slot) if rel_from_slot else None,
+            )
 
             raw_dispatch = _parse_annotation_obj(get_annotation_value(anns, "kg_dispatch_targets"))
             dispatch_targets: dict[str, tuple[str, str]] = {}

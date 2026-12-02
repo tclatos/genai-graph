@@ -757,3 +757,112 @@ classes:
     assert rows[1]["dim"] == "sla"
     assert rows[1]["cls"] == "STANDARD"
     assert rows[1]["name"] == "Service Desk [sla]"
+
+
+def test_simplified_edge_compilation_and_ingestion(tmp_path: Path) -> None:
+    """Verify simplified edge classes without kg_from_slot/kg_to_slot compile and ingest correctly."""
+    pytest.importorskip("linkml")
+    from genai_tk.extra.structured.linkml_contract import LinkMLContract
+
+    from genai_graph.kg.factories.linkml_factory import IngestContext, LinkMLGraphFactory
+
+    schema_yaml = tmp_path / "simplified_edge_kg.yaml"
+    schema_yaml.write_text(
+        """id: https://example.org/simplified_edge_kg
+name: simplified_edge_kg
+imports:
+  - linkml:types
+prefixes:
+  linkml: https://w3id.org/linkml/
+default_range: string
+
+classes:
+  RouteNode:
+    annotations:
+      kg_role: node
+    attributes:
+      id:
+        identifier: true
+        required: true
+
+  DeviceNode:
+    annotations:
+      kg_role: node
+    attributes:
+      id:
+        identifier: true
+        required: true
+
+  # Simplified edge: NO kg_from_slot, NO kg_to_slot, NO kg_relation!
+  # - from_slot inferred from route_node_id -> RouteNode
+  # - to_slot inferred from device_node_id -> DeviceNode
+  # - relation inferred from class name: DeviceLockRequirement -> DEVICE_LOCK
+  DeviceLockRequirement:
+    annotations:
+      kg_role: edge
+      kg_from_target: RouteNode
+      kg_target: DeviceNode
+    attributes:
+      id:
+        required: true
+      route_node_id:
+        required: true
+      device_node_id:
+        required: true
+      lock_mode:
+        required: true
+
+  BatchView:
+    tree_root: true
+    annotations:
+      kg_role: view_root
+    attributes:
+      routes:
+        range: RouteNode
+        multivalued: true
+        inlined_as_list: true
+      devices:
+        range: DeviceNode
+        multivalued: true
+        inlined_as_list: true
+      locks:
+        range: DeviceLockRequirement
+        multivalued: true
+        inlined_as_list: true
+""",
+        encoding="utf-8",
+    )
+
+    contract = LinkMLContract(schema_yaml)
+    code = contract.generate_pydantic_code()
+    gen_mod = types.ModuleType("_test_simplified_edge_gen")
+    exec(compile(code, "<simplified_edge_gen>", "exec"), gen_mod.__dict__)
+
+    backend = create_in_memory_backend()
+    factory = LinkMLGraphFactory(
+        schema_paths=[schema_yaml],
+        generated_modules={"simplified_edge_kg": gen_mod},  # type: ignore[arg-type]
+        project_ontology_grounding=False,
+        compute_embeddings=False,
+    )
+
+    batch = gen_mod.BatchView(
+        routes=[gen_mod.RouteNode(id="RT_100")],
+        devices=[gen_mod.DeviceNode(id="DEV_200")],
+        locks=[
+            gen_mod.DeviceLockRequirement(
+                id="LK_1", route_node_id="RT_100", device_node_id="DEV_200", lock_mode="TRANSIT"
+            )
+        ],
+    )
+
+    res = factory.ingest_models(backend, [batch], context=IngestContext())
+    assert res.warnings == []
+
+    # Inferred relation name is DEVICE_LOCK (suffix Requirement stripped)
+    df = backend.execute_get_as_df(
+        "MATCH (r:RouteNode {id: 'RT_100'})-[l:DEVICE_LOCK]->(d:DeviceNode {id: 'DEV_200'}) RETURN l.lock_mode AS mode",
+        union=False,
+    )
+    assert len(df) == 1
+    assert df.iloc[0]["mode"] == "TRANSIT"

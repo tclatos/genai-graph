@@ -547,10 +547,10 @@ grounder = ConceptGrounder(
    - *Promotion:* If one candidate reaches $P \ge 0.85$, it is promoted to `GROUNDED`.
    - *Calibrated Curation:* If $P < 0.85$, candidates are retained as `CANDIDATE_CONCEPT` edges with their calibrated decision probabilities recorded in `r.score` and `r.method="DECISION_MODEL_CANDIDATE"`, allowing downstream curation tools to rank proposals with probabilistic confidence.
 
-##### Empirical Validation on SNCF Railway (`scnf-mistral`)
-- **Automated Homonym Resolution:** Verified on Dreux corpus with `ontology/railml.enriched.yaml`: `WorkZone` with `context={"doc_name": "7V1-1", "track_element": "ZEP_ELEMENTAIRE"}` automatically grounded to `railml:WorkZone` ($P \ge 0.85$, `DECISION_MODEL_CHOICE`).
-- **Graph Reconciliation & Context Projection:** Tested on `ElementNonResolu` with `context_fields=["type_objet", "document"]`: Cypher queries interpolate node properties into `state.context`, write canonical CURIEs to `_ontology_curie`, and increment `decision_model_invocations` and `decision_model_grounded` metrics.
-- **Offline / CI Robustness:** Integrates with `config/app_conf.yaml` (`decision_model_id="fake"` in offline CI, `clef_flash@openrouter` in production), with graceful fallback to standard retrieval candidates if decision endpoints become temporarily unreachable.
+##### Empirical Validation on Standard Infrastructure & Enterprise Graphs
+- **Automated Homonym Resolution:** Verified on reference `railML 3.2` taxonomy: `WorkZone` with `context={"doc_name": "protection_matrix", "track_element": "WorkZone"}` automatically disambiguated from key-lock usage enum permissible values to canonical class `railml:WorkZone` ($P \ge 0.85$, `DECISION_MODEL_CHOICE`).
+- **Graph Reconciliation & Context Projection:** Tested on ungrounded observation nodes with `context_fields=["element_type", "document"]`: Cypher queries interpolate node properties into `state.context`, write canonical CURIEs to `_ontology_curie`, and increment `decision_model_invocations` and `decision_model_grounded` metrics.
+- **Offline / CI Robustness:** Integrates with `config/app_conf.yaml` (`decision_model_id="fake"` in offline CI, fast cloud decision endpoints in production), with graceful fallback to standard retrieval candidates if decision endpoints become temporarily unreachable.
 
 #### 5.4.4 Concrete Roadmap of Improvements
 1. **Graph-Context Expansion in Retrieval:** *(Delivered)* `ConceptGroundingPair.context_fields: list[str]` extracts Property Graph node properties (`["type_objet", "document"]`) into structured `context` for Tier-2.5 decision arbitration. Future work can optionally interpolate this into vector query strings.
@@ -629,7 +629,7 @@ When multiple extraction views (`VueW8Pose`, `Vue7V1ZEP`, `Vue2A2Itineraire`, `V
 ```yaml
 # scnf_mistral/schema/transforms/railway_identity.map.yaml
 id: https://w3id.org/sncf/railway/transforms/identity
-title: Canonical Cross-View Identity Alignment for SNCF Railway Views
+title: Canonical Cross-View Identity Alignment for Railway Views
 source_schema:
   name: railway_ontology
   source_file: ../railway.yaml

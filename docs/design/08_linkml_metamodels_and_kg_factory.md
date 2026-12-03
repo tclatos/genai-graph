@@ -473,12 +473,12 @@ In accordance with the Diamond architecture's epistemic invariants (`genai_graph
 | **3. Static Threshold Rigidity** | Global scalar thresholds (`ground_threshold=0.85`, `candidate_threshold=0.60`) treat all ontology packages uniformly. | Dense taxonomy branches with fine-grained subtypes (e.g., 20 distinct types of signals) require narrower disambiguation thresholds than sparse top-level categories. |
 | **4. Cold-Start Jargon on Dense Embeddings** | General-purpose embedding models (e.g. OpenAI text-embedding-3, Qwen) have weak representations for proprietary industrial acronyms (e.g. `ZEP`, `DMT`, `PCD`, `Au`). | Dense vector retrieval can score irrelevant concepts higher than the true acronym match if the acronym was not in the model's pretraining corpus. |
 
-#### 5.4.3 Integrating Fast System 1 Decision Models (`genai-tk`)
+#### 5.4.3 Delivered Implementation: Fast System 1 Decision Model Arbitration (`genai-tk`)
 
-To resolve the gap between vector retrieval (fast but context-blind) and human review (slow and manual), `ConceptGrounder` can introduce an automated **Tier 2.5: System 1 Decision Model** using `genai-tk`'s calibrated decision framework (`genai_tk/core/decision_models/`, Design 04).
+To resolve the gap between vector retrieval (fast but context-blind) and human review (slow and manual), `ConceptGrounder` (`genai_graph/kg/reconcile/concept.py`) provides an automated **Tier 2.5: System 1 Decision Model** integrated with `genai-tk`'s calibrated decision framework (`genai_tk/core/decision_models/`, Design 04).
 
 ##### The Categorical `Choice` Primitive for Concept Arbitration
-Instead of generating conversational text or prompting a full System 2 LLM, `DecisionModelFactory.get_decision_model()` evaluates narrow, structured questions in sub-100ms using the **`Choice`** primitive:
+Instead of generating conversational text or prompting a full System 2 LLM, `ConceptGrounder` evaluates narrow, structured classification questions in sub-100ms using the **`Choice`** primitive:
 
 ```mermaid
 flowchart TD
@@ -503,13 +503,57 @@ flowchart TD
    end
 ```
 
-##### Why System 1 Decision Models Excel Here
-1. **Calibrated Probabilities:** The `Choice` model outputs a strict categorical probability distribution ($\sum P(c_i) = 1.0$), allowing mathematically grounded thresholding rather than heuristic string matching.
-2. **Sub-100ms Latency:** Implemented via low-latency classification endpoints (Cloudflare Clef, Solar Decide, or in-process ModernBERT/Laya), avoiding the 1–2s latency of autoregressive generation.
-3. **Graph-Context Conditioning:** The prompt receives neighboring node properties from Ladybug (`parent_track`, `voltage`, `doc_type`), completely resolving context-blind polysemy.
+##### Declarative Configuration API
+Decision models can be configured either declaratively in `ConceptGrounderConfig` or injected directly:
+
+```python
+from genai_graph.kg.reconcile import ConceptGrounder, ConceptGrounderConfig, ConceptGroundingPair
+
+grounder = ConceptGrounder(
+    config=ConceptGrounderConfig(
+        reference_schema="ontology/railml.enriched.yaml",
+        pairs=[
+            ConceptGroundingPair(
+                node_label="ElementNonResolu",
+                mention_field="libelle",
+                context_fields=["type_objet", "document"],  # Graph context queried from Ladybug
+                status_field="resolution_status",
+            )
+        ],
+        decision_model_id="default",  # Resolves from config/app_conf.yaml (e.g. clef_flash@openrouter)
+        decision_threshold=0.85,      # Calibrated threshold for promotion to GROUNDED
+        decision_top_k=5,             # Upper bound of candidates passed to Choice criteria
+    )
+)
+```
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `decision_model_id` | `str \| None` | `None` | Decision model profile alias (`"default"`, `"fast"`, `"fake"`) resolved via `genai-tk`'s `DecisionModelFactory`. |
+| `decision_model` | `BaseDecisionModel \| str \| None` | `None` | Directly injected model instance (e.g. `FakeDecisionModel`, `ChatModelDecisionModel`, or custom). |
+| `decision_threshold` | `float` | `0.85` | Calibrated probability threshold required to promote an ambiguous or sub-threshold candidate to `GROUNDED`. |
+| `decision_top_k` | `int` | `5` | Maximum number of top candidates passed to the `Choice` criteria dictionary ($1 \le k \le 15$). |
+| `decision_instructions` | `str \| None` | `None` | Optional custom prompt instructions; defaults to a domain-grounding classification prompt. |
+| `context_fields` | `list[str]` | `[]` | Attributes on `ConceptGroundingPair` extracted from the Property Graph node to construct `state.context`. |
+
+##### Two Arbitration Scenarios Handled by Tier 2.5
+1. **Ambiguous Exact Aliases (Homonyms / Polysemy):**
+   In large reference taxonomies such as `railML 3.2`, the same lexical label often matches multiple distinct concepts (for instance, `WorkZone` matches both the infrastructure track class `railml:WorkZone` and the key-lock usage enum permissible value `railml:tKeyLockUse.workZone`).
+   - *Baseline without Decision Model:* Marked `status="AMBIGUOUS"`, forcing manual human triage.
+   - *With Tier 2.5:* The decision model evaluates the `state` (e.g., `{"doc_name": "7V1-1", "type_objet": "ZEP_ELEMENTAIRE"}`) against the criteria. When $P(\text{railml:WorkZone}) \ge 0.85$, it resolves the homonym immediately to `GROUNDED` (`method="DECISION_MODEL_CHOICE"`).
+2. **Sub-Threshold Vector / Lexical Proposals ($0.60 \le \text{score} < 0.85$):**
+   When the top retrieval candidate falls below `ground_threshold`, isolated text similarity cannot distinguish a close match from an unrelated concept.
+   - *Evaluation:* The top-$K$ candidates become categorical criteria in `Choice`.
+   - *Promotion:* If one candidate reaches $P \ge 0.85$, it is promoted to `GROUNDED`.
+   - *Calibrated Curation:* If $P < 0.85$, candidates are retained as `CANDIDATE_CONCEPT` edges with their calibrated decision probabilities recorded in `r.score` and `r.method="DECISION_MODEL_CANDIDATE"`, allowing downstream curation tools to rank proposals with probabilistic confidence.
+
+##### Empirical Validation on SNCF Railway (`scnf-mistral`)
+- **Automated Homonym Resolution:** Verified on Dreux corpus with `ontology/railml.enriched.yaml`: `WorkZone` with `context={"doc_name": "7V1-1", "track_element": "ZEP_ELEMENTAIRE"}` automatically grounded to `railml:WorkZone` ($P \ge 0.85$, `DECISION_MODEL_CHOICE`).
+- **Graph Reconciliation & Context Projection:** Tested on `ElementNonResolu` with `context_fields=["type_objet", "document"]`: Cypher queries interpolate node properties into `state.context`, write canonical CURIEs to `_ontology_curie`, and increment `decision_model_invocations` and `decision_model_grounded` metrics.
+- **Offline / CI Robustness:** Integrates with `config/app_conf.yaml` (`decision_model_id="fake"` in offline CI, `clef_flash@openrouter` in production), with graceful fallback to standard retrieval candidates if decision endpoints become temporarily unreachable.
 
 #### 5.4.4 Concrete Roadmap of Improvements
-1. **Graph-Context Expansion in Retrieval:** Extend `ConceptGroundingPair` with `context_fields: list[str]` (e.g. `["parent_zone", "source_type"]`) to interpolate structured context into the retrieval query string (`"{mention} [context: {parent_zone}]"`).
+1. **Graph-Context Expansion in Retrieval:** *(Delivered)* `ConceptGroundingPair.context_fields: list[str]` extracts Property Graph node properties (`["type_objet", "document"]`) into structured `context` for Tier-2.5 decision arbitration. Future work can optionally interpolate this into vector query strings.
 2. **Two-Stage Extraction-Time Dynamic Enums:** Use `ConceptGrounder.top_candidates(mention, k)` during extraction to synthesize runtime `Literal[...]` types, constraining the LLM decoder to valid standard concepts on the fly.
 3. **Active Learning Feedback Loop:** When domain experts approve or correct a `CANDIDATE_CONCEPT` edge in the curation UI, automatically append the observed mention to `aliases:` in the reference LinkML YAML, turning future instances into instant $O(1)$ Tier-1 exact matches.
 

@@ -372,3 +372,155 @@ class TestRegistration:
 
         df_concepts = backend.execute_get_as_df("MATCH (c:GroundedConcept) RETURN c.id AS id ORDER BY c.id")
         assert df_concepts["id"].tolist() == ["rtm:MainTrack", "rtm:SignalIS"]
+
+
+class TestDecisionModelGrounding:
+    def test_decision_model_arbitrates_ambiguous_exact_match(self, tmp_path: Path) -> None:
+        from genai_tk.core.decision_models.fake import FakeDecisionModel
+
+        schema = _write_schema(tmp_path, AMBIGUOUS_YAML, name="ambiguous.yaml")
+        fake_dm = FakeDecisionModel(fixed_choice="rtm:SingleTrack")
+        grounder = ConceptGrounder(
+            config=ConceptGrounderConfig(reference_schema=schema),
+            decision_model=fake_dm,
+        )
+
+        decision = grounder.ground("voie", context={"track_type": "voie_unique", "doc": "2A2"})
+        assert decision.status == "GROUNDED"
+        assert decision.grounded is not None
+        assert decision.grounded.curie == "rtm:SingleTrack"
+        assert decision.grounded.method == "DECISION_MODEL_CHOICE"
+        assert decision.grounded.score >= 0.85
+        assert "decision_model:rtm:SingleTrack" in decision.grounded.matched_on
+
+    def test_decision_model_promotes_subthreshold_vector_candidate(self, tmp_path: Path) -> None:
+        from genai_tk.core.decision_models.fake import FakeDecisionModel
+
+        schema = _write_schema(tmp_path, REFERENCE_YAML)
+        fake_dm = FakeDecisionModel(fixed_choice="rtm:SignalIS")
+        grounder = ConceptGrounder(
+            config=ConceptGrounderConfig(
+                reference_schema=schema,
+                ground_threshold=0.85,
+                candidate_threshold=0.25,
+            ),
+            embedder=_StubEmbedder(),
+            decision_model=fake_dm,
+        )
+
+        # "signal lumineux" vector score is ~0.50, below ground_threshold=0.85
+        decision = grounder.ground("signal lumineux", context={"nature": "equipement_optique"})
+        assert decision.status == "GROUNDED"
+        assert decision.grounded is not None
+        assert decision.grounded.curie == "rtm:SignalIS"
+        assert decision.grounded.method == "DECISION_MODEL_CHOICE"
+        assert decision.grounded.score >= 0.85
+
+    def test_decision_model_subthreshold_retains_calibrated_candidates(self, tmp_path: Path) -> None:
+        from typing import Any
+
+        from genai_tk.core.decision_models.base import BaseDecisionModel
+        from genai_tk.core.decision_models.types import (
+            ChoiceAnswer,
+            ClassifierRequest,
+            ClassifierResponse,
+            Usage,
+        )
+
+        class LowConfidenceDecisionModel(BaseDecisionModel):
+            def invoke(self, input: ClassifierRequest | dict[str, Any], config: Any = None, **kwargs: Any) -> ClassifierResponse:
+                return ClassifierResponse(
+                    model="low_conf@test",
+                    answers={
+                        "concept_arbitration": ChoiceAnswer(
+                            choice="rtm:SignalIS",
+                            confidence=0.60,
+                            probabilities={"rtm:SignalIS": 0.60},
+                        )
+                    },
+                    usage=Usage(input_tokens=5, output_tokens=0, cost=0.0),
+                )
+
+            async def ainvoke(self, input: ClassifierRequest | dict[str, Any], config: Any = None, **kwargs: Any) -> ClassifierResponse:
+                return self.invoke(input, config=config, **kwargs)
+
+        schema = _write_schema(tmp_path, REFERENCE_YAML)
+        grounder = ConceptGrounder(
+            config=ConceptGrounderConfig(
+                reference_schema=schema,
+                ground_threshold=0.85,
+                candidate_threshold=0.25,
+                decision_threshold=0.85,
+            ),
+            embedder=_StubEmbedder(),
+            decision_model=LowConfidenceDecisionModel(),
+        )
+
+        decision = grounder.ground("signal lumineux", context={"ambiguity": "high"})
+        assert decision.status == "CANDIDATES"
+        assert len(decision.candidates) >= 1
+        assert decision.candidates[0].curie == "rtm:SignalIS"
+        assert decision.candidates[0].score == pytest.approx(0.60)
+        assert decision.candidates[0].method == "DECISION_MODEL_CANDIDATE"
+
+    def test_reconcile_with_context_fields_and_decision_model(self, tmp_path: Path) -> None:
+        from genai_tk.core.decision_models.fake import FakeDecisionModel
+
+        from genai_graph.kg.factories.linkml_factory import LinkMLIngestResult
+
+        schema = _write_schema(tmp_path, AMBIGUOUS_YAML, name="ambiguous.yaml")
+        fake_dm = FakeDecisionModel(fixed_choice="rtm:SingleTrack")
+        pair = ConceptGroundingPair(
+            node_label="UnresolvedObservation",
+            mention_field="label",
+            status_field="resolution_status",
+            context_fields=["doc_name", "engineering_type"],
+        )
+        grounder = ConceptGrounder(
+            config=ConceptGrounderConfig(
+                reference_schema=schema,
+                pairs=[pair],
+            ),
+            decision_model=fake_dm,
+        )
+
+        backend = create_in_memory_backend()
+        backend.execute(
+            "CREATE NODE TABLE UnresolvedObservation(id STRING, label STRING, doc_name STRING, engineering_type STRING, PRIMARY KEY(id))"
+        )
+        backend.execute("CREATE (:UnresolvedObservation {id: 'obs1', label: 'voie', doc_name: '2A2', engineering_type: 'VU'})")
+
+        metrics = grounder.reconcile(backend, LinkMLIngestResult())["concept"]
+        assert metrics["checked"] == 1
+        assert metrics["grounded"] == 1
+        assert metrics["decision_model_invocations"] == 1
+        assert metrics["decision_model_grounded"] == 1
+
+        df = backend.execute_get_as_df(
+            "MATCH (o:UnresolvedObservation) RETURN o.id AS id, o._ontology_curie AS curie, o.resolution_status AS status"
+        )
+        assert df.iloc[0]["curie"] == "rtm:SingleTrack"
+        assert df.iloc[0]["status"] == "GROUNDED"
+
+    def test_decision_model_error_falls_back_gracefully(self, tmp_path: Path) -> None:
+        from typing import Any
+
+        from genai_tk.core.decision_models.base import BaseDecisionModel
+        from genai_tk.core.decision_models.types import ClassifierRequest, ClassifierResponse
+
+        class CrashingDecisionModel(BaseDecisionModel):
+            def invoke(self, input: ClassifierRequest | dict[str, Any], config: Any = None, **kwargs: Any) -> ClassifierResponse:
+                raise RuntimeError("Service unavailable")
+
+            async def ainvoke(self, input: ClassifierRequest | dict[str, Any], config: Any = None, **kwargs: Any) -> ClassifierResponse:
+                raise RuntimeError("Service unavailable")
+
+        schema = _write_schema(tmp_path, AMBIGUOUS_YAML, name="ambiguous.yaml")
+        grounder = ConceptGrounder(
+            config=ConceptGrounderConfig(reference_schema=schema),
+            decision_model=CrashingDecisionModel(),
+        )
+        decision = grounder.ground("voie", context={"some": "ctx"})
+        assert decision.status == "AMBIGUOUS"
+        assert len(decision.candidates) == 2
+

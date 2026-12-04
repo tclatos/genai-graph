@@ -4,7 +4,7 @@
 
 Constructing an enterprise Knowledge Graph (KG) from heterogeneous sources—technical schematics, engineering schedules, regulatory matrices, commercial spreadsheets, and relational catalogs—confronts a fundamental modeling dilemma:
 
-1. **Pure Bottom-Up Schemas (Source-Induced DTOs):**
+1. **Pure Bottom-Up Schemas (Source-Induced Data Transfer Objects (DTOs) ):**
    Schemas designed around individual document types or database tables maximize LLM/VLM extraction recall. They use the terminology printed on the page, keep JSON Schemas compact for constrained decoding, and tolerate missing or ambiguous fields. Left unchecked, however, bottom-up schemas degenerate into isolated data silos: polymorphic "catch-all" classes, untyped string-array foreign keys, inconsistent identifiers across document types, and zero semantic interoperability with external tools.
 2. **Pure Top-Down Ontologies (Industry Standards):**
    Domain standards—such as **IEC CIM** (power grids), **ISO 15926 / IOF** (process & industrial engineering), **HL7 FHIR / SNOMED CT** (healthcare), **FIBO** (finance), or **BFO** (upper formal ontology)—offer rigorous conceptual distinctions, persistent IRIs, and cross-organization interoperability. Yet passing a top-down standard directly to an LLM structured-output pipeline fails systematically in practice.
@@ -250,7 +250,7 @@ flowchart TD
 ### Key Compilation Mechanics
 
 1. **Many-to-One DTO-to-Table Projection (`kg_table` Unioning):**
-   Extraction schemas frequently define distinct LinkML classes for specialized assessments or view-specific DTOs (for example, 11 typed dimension-assessment classes in a commercial contract schema) that all represent facets of a single canonical graph entity (`DimensionAssessment`). When Pass 2 encounters multiple LinkML classes sharing `kg_table: DimensionAssessment`, it unions their `json_fields`, `explicit_excluded_fields`, `extra_columns`, and non-overlapping scalar Pydantic fields into a single canonical `GraphNode` and Ladybug table.
+   Extraction schemas frequently define distinct LinkML classes for specialized assessments or view-specific Data Transfer Objects (DTOs) (for example, 11 typed dimension-assessment classes in a commercial contract schema) that all represent facets of a single canonical graph entity (`DimensionAssessment`). When Pass 2 encounters multiple LinkML classes sharing `kg_table: DimensionAssessment`, it unions their `json_fields`, `explicit_excluded_fields`, `extra_columns`, and non-overlapping scalar Pydantic fields into a single canonical `GraphNode` and Ladybug table.
 2. **Multi-Endpoint `CREATE REL TABLE` & Self-Healing Schema Evolution (`extract.py`):**
    In Ladybug/Kùzu, a relationship name like `EVIDENCED_BY` or `HAS_ANALYSIS` often connects multiple `(SourceLabel, TargetLabel)` pairs (e.g., `Requirement -> MarkdownSection`, `LineItem -> MarkdownSection`, `DimensionAssessment -> MarkdownSection`). `create_schema()` v2:
    - Groups all `GraphRelation` objects by `relation.name`, verifies property type consistency across pairs, and emits a single multi-endpoint DDL statement:

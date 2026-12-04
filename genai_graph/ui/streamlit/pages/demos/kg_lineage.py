@@ -268,26 +268,40 @@ def _get_schema_directory() -> Path:
     return root / "ekg" / "schema"
 
 
-def _get_baml_schema_directory() -> Path:
-    """Get the path to the BAML schema directory."""
-    return Path(__file__).parent.parent.parent.parent / "ekg" / "baml_src" / "schema"
+def _get_linkml_schema_directory() -> Path:
+    """Get the path to the LinkML schema directory."""
+    root = global_config().get_dir_path("paths.src")
+    candidates = [
+        root / "schema",
+        root / "ekg" / "schema",
+        Path.cwd() / "schema",
+        Path(__file__).parent.parent.parent.parent / "kg" / "schema",
+    ]
+    for c in candidates:
+        if c.exists() and (list(c.glob("*.yaml")) or list(c.glob("*.yml"))):
+            return c
+    return root / "schema"
+
+
+# Backward-compatibility alias
+_get_baml_schema_directory = _get_linkml_schema_directory
 
 
 def _render_schema_tab() -> None:
-    """Render the Schema code tab with Python and BAML sub-tabs."""
+    """Render the Schema code tab with Python and LinkML sub-tabs."""
 
     st.subheader("Schema Definitions")
 
     root = global_config().get_dir_path("paths.src")
     schema_dir = root / "ekg" / "schema"
-    baml_dir = root / "ekg" / "baml_src" / "schema"
-    baml_tab, python_tab = st.tabs(["📐 BAML Schema", "🐍 Python Schema"])
+    linkml_dir = _get_linkml_schema_directory()
+    linkml_tab, python_tab = st.tabs(["📐 LinkML Schema", "🐍 Python Schema"])
 
     with python_tab:
         _render_python_schema(schema_dir)
 
-    with baml_tab:
-        _render_baml_schema(baml_dir)
+    with linkml_tab:
+        _render_linkml_schema(linkml_dir)
 
 
 def _render_python_schema(schema_dir: Path) -> None:
@@ -323,35 +337,39 @@ def _render_python_schema(schema_dir: Path) -> None:
             st.error(f"Failed to read file: {exc}")
 
 
-def _render_baml_schema(baml_dir: Path) -> None:
-    """Render BAML schema files from the baml_src/schema directory."""
+def _render_linkml_schema(linkml_dir: Path) -> None:
+    """Render LinkML YAML schema files."""
 
-    if not baml_dir.exists():
-        st.warning(f"BAML schema directory not found: {baml_dir}")
+    if not linkml_dir.exists():
+        st.warning(f"LinkML schema directory not found: {linkml_dir}")
         return
 
-    # Find all BAML files
-    baml_files = sorted(baml_dir.glob("*.baml"))
+    # Find all YAML files
+    yaml_files = sorted(list(linkml_dir.glob("*.yaml")) + list(linkml_dir.glob("*.yml")))
 
-    if not baml_files:
-        st.info("No BAML schema files found.")
+    if not yaml_files:
+        st.info("No LinkML schema files found.")
         return
 
     # File selector
     selected_file = st.selectbox(
-        "Select BAML schema file",
-        options=baml_files,
+        "Select LinkML schema file",
+        options=yaml_files,
         format_func=lambda f: f.stem,
-        key="baml_schema_selector",
+        key="linkml_schema_selector",
     )
 
     if selected_file:
         st.caption(f"📁 {selected_file.name}")
         try:
             content = selected_file.read_text(encoding="utf-8")
-            st.code(content, language="typescript", line_numbers=True)
+            st.code(content, language="yaml", line_numbers=True)
         except Exception as exc:
             st.error(f"Failed to read file: {exc}")
+
+
+# Backward-compatibility alias
+_render_baml_schema = _render_linkml_schema
 
 
 def _increase_markdown_header_levels(content: str) -> str:

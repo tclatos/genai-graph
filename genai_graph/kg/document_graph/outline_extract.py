@@ -21,37 +21,20 @@ the LLM call itself failing.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-import os
 import re
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
+from genai_tk.extra.structured.linkml_contract import LinkMLContract
+from genai_tk.extra.structured.linkml_processor import linkml_extract, run_structured_extract
 from genai_tk.utils.tokens import count_tokens
 from loguru import logger
 from pydantic import BaseModel, Field, model_validator
-
-if TYPE_CHECKING:
-    from genai_graph.baml_client.runtime import BamlCallOptions
-
-try:
-    from baml_py.logging import set_log_level
-
-    if os.environ.get("BAML_LOG", "").lower() not in {"debug", "info", "trace"}:
-        os.environ["BAML_LOG"] = "ERROR"
-        # Temporarily redirect OS fd 1 to stderr so BAML's native rust banner
-        # does not write to stdout and corrupt MCP stdio JSON-RPC streams.
-        _old_stdout_fd = os.dup(1)
-        try:
-            os.dup2(2, 1)
-            set_log_level("ERROR")
-        finally:
-            os.dup2(_old_stdout_fd, 1)
-            os.close(_old_stdout_fd)
-except Exception:
-    pass
 
 from genai_graph.kg.document_graph.summarize import _clean_text, _is_length_limit_error
 from genai_graph.kg.document_graph.tree_parser import (
@@ -62,6 +45,33 @@ from genai_graph.kg.document_graph.tree_parser import (
 )
 
 _DEFAULT_LLM_TAG = "default"
+
+_OUTLINE_CONTRACT: LinkMLContract | None = None
+
+
+def _get_outline_contract() -> LinkMLContract | None:
+    """Load and cache the LinkML contract for document outline extraction."""
+    global _OUTLINE_CONTRACT
+    if _OUTLINE_CONTRACT is None:
+        schema_path = Path(__file__).parent / "document_outline.yaml"
+        if schema_path.exists():
+            try:
+                _OUTLINE_CONTRACT = LinkMLContract(schema_path)
+            except Exception as exc:
+                logger.debug("Could not load document_outline LinkML contract: {}", exc)
+    return _OUTLINE_CONTRACT
+
+
+# Backward-compatibility alias for genai-tk's run_structured_extract
+_run_structured_extract = run_structured_extract
+
+
+async def _maybe_await(res: Any) -> Any:
+    """Await res if it is an awaitable coroutine, otherwise return it directly."""
+    if asyncio.iscoroutine(res):
+        return await res
+    return res
+
 
 # "Page 12" conversion artifacts that leak in from PDF/Office -> Markdown.
 _PAGE_MARKER_RE = re.compile(r"(?im)^\s*#*\s*page\s+\d+\s*$")
@@ -608,61 +618,101 @@ def anchor_toc_preamble(
     return anchored
 
 
-def _baml_result_to_model[ModelT: BaseModel](model_cls: type[ModelT], baml_result: Any) -> ModelT:
-    """Convert a BAML-generated pydantic object into the project model of the same shape."""
-    if isinstance(baml_result, model_cls):
-        return baml_result
-    return model_cls.model_validate(baml_result.model_dump())
-
-
-def _call_toc_preamble_llm(
+def _default_call_toc_preamble_llm(
     *, llm_id: str, filename: str, toc_text: str, max_tokens: int | None = None
 ) -> DocumentTocPreamble:
-    """Extract table of contents and document overview from preamble text."""
+    """Extract table of contents and document overview from preamble text using LinkML structured output."""
+    from genai_tk.core.factories.llm_factory import get_llm
+
+    system = """
+        You extract the structured Table of Contents from the preamble or beginning of a document.
+        Return all sections/items/parts/tables in the EXACT order they appear in the Table of Contents as a JSON object.
+        Also return `document_title`, `document_description` (1 sentence, <= 20 words), and `document_summary` (2-4 sentences, <= 60 words).
+        For each entry:
+        - `title`: the exact heading/section text as listed in the Table of Contents.
+        - `level`: hierarchical depth: 1 (top-level Part/Chapter/Major Section), 2 (Item/Section/Sub-chapter), 3 (Table/Chart/Note/Subsection).
+        - `page`: reported page number or identifier if given, else null.
+
+        Do not invent sections not present in the Table of Contents.
+    """
+    user = f"""
+        Document: {filename}
+
+        --- Table of Contents excerpt ---
+        {toc_text}
+        --- end excerpt ---
+    """
+    llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    llm_instance = get_llm(llm_id, **llm_kwargs)
+    messages = [("system", system), ("user", user)]
+    return _run_structured_extract(llm_instance, messages, DocumentTocPreamble)
+
+
+_call_toc_preamble_llm = _default_call_toc_preamble_llm
+
+
+async def _acall_toc_preamble_llm(
+    *, llm_id: str, filename: str, toc_text: str, max_tokens: int | None = None
+) -> DocumentTocPreamble:
+    """Async variant: extracts table of contents and document overview from preamble text."""
+    if _call_toc_preamble_llm is not _default_call_toc_preamble_llm:
+        res = _call_toc_preamble_llm(llm_id=llm_id, filename=filename, toc_text=toc_text, max_tokens=max_tokens)
+        return await _maybe_await(res)
+
+    from genai_tk.core.factories.llm_factory import get_llm
+
+    system = """
+        You extract the structured Table of Contents from the preamble or beginning of a document.
+        Return all sections/items/parts/tables in the EXACT order they appear in the Table of Contents as a JSON object.
+        Also return `document_title`, `document_description` (1 sentence, <= 20 words), and `document_summary` (2-4 sentences, <= 60 words).
+        For each entry:
+        - `title`: the exact heading/section text as listed in the Table of Contents.
+        - `level`: hierarchical depth: 1 (top-level Part/Chapter/Major Section), 2 (Item/Section/Sub-chapter), 3 (Table/Chart/Note/Subsection).
+        - `page`: reported page number or identifier if given, else null.
+
+        Do not invent sections not present in the Table of Contents.
+    """
+    user = f"""
+        Document: {filename}
+
+        --- Table of Contents excerpt ---
+        {toc_text}
+        --- end excerpt ---
+    """
+    llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    llm_instance = get_llm(llm_id, **llm_kwargs)
+    messages = [("system", system), ("user", user)]
+    return await linkml_extract(llm_instance, messages, DocumentTocPreamble)
+
+
+async def aextract_toc_from_preamble(
+    raw: str,
+    filename: str,
+    config: OutlineConfig,
+    *,
+    warnings: list[str],
+) -> tuple[list[tuple[str, int, int]], DocumentTocPreamble | None]:
+    """Asynchronously extract TOC entries from document preamble using LLM and anchor them to document lines.
+
+    Returns:
+        (anchored_headings, preamble_toc)
+    """
+    toc_text, _start_line, end_line = _extract_toc_excerpt(raw)
+    if not toc_text:
+        return [], None
+
+    llm_id = _resolve_llm_id(config)
     try:
-        from genai_tk.extra.structured.baml_util import (  # ty: ignore[import-not-found]  # optional BAML extra; LangChain fallback below
-            create_baml_options,
+        toc = await _acall_toc_preamble_llm(
+            llm_id=llm_id, filename=filename, toc_text=toc_text, max_tokens=config.llm_max_tokens
         )
-
-        from genai_graph.baml_client import b
-
-        baml_options = cast("BamlCallOptions", create_baml_options(llm_id) or {})
-        baml_result = b.ExtractTocPreamble(
-            filename=filename,
-            toc_text=toc_text,
-            baml_options=baml_options,
-        )
-        if isinstance(baml_result, DocumentTocPreamble):
-            return baml_result
-        return DocumentTocPreamble.model_validate(baml_result.model_dump())
+        anchored = anchor_toc_preamble(raw, toc.entries, toc_end_line=end_line)
+        return anchored, toc
     except Exception as exc:
-        logger.debug("BAML preamble TOC extraction unavailable ({}); using LangChain structured output", exc)
-        from genai_tk.core.factories.llm_factory import get_llm
-
-        system = """
-            You extract the structured Table of Contents from the preamble or beginning of a document.
-            Return all sections/items/parts/tables in the EXACT order they appear in the Table of Contents as a JSON object.
-            Also return `document_title`, `document_description` (1 sentence, <= 20 words), and `document_summary` (2-4 sentences, <= 60 words).
-            For each entry:
-            - `title`: the exact heading/section text as listed in the Table of Contents.
-            - `level`: hierarchical depth: 1 (top-level Part/Chapter/Major Section), 2 (Item/Section/Sub-chapter), 3 (Table/Chart/Note/Subsection).
-            - `page`: reported page number or identifier if given, else null.
-
-            Do not invent sections not present in the Table of Contents.
-        """
-        user = f"""
-            Document: {filename}
-
-            --- Table of Contents excerpt ---
-            {toc_text}
-            --- end excerpt ---
-        """
-        llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
-        structured_llm = get_llm(llm_id, **llm_kwargs).with_structured_output(DocumentTocPreamble)
-        result = structured_llm.invoke([("system", system), ("user", user)])
-        if isinstance(result, DocumentTocPreamble):
-            return result
-        return DocumentTocPreamble.model_validate(result)
+        msg = f"{filename}: preamble TOC extraction failed: {exc}"
+        warnings.append(msg)
+        logger.warning(msg)
+        return [], None
 
 
 def extract_toc_from_preamble(
@@ -677,22 +727,15 @@ def extract_toc_from_preamble(
     Returns:
         (anchored_headings, preamble_toc)
     """
-    toc_text, _start_line, end_line = _extract_toc_excerpt(raw)
-    if not toc_text:
-        return [], None
-
-    llm_id = _resolve_llm_id(config)
     try:
-        toc = _call_toc_preamble_llm(
-            llm_id=llm_id, filename=filename, toc_text=toc_text, max_tokens=config.llm_max_tokens
-        )
-        anchored = anchor_toc_preamble(raw, toc.entries, toc_end_line=end_line)
-        return anchored, toc
-    except Exception as exc:
-        msg = f"{filename}: preamble TOC extraction failed: {exc}"
-        warnings.append(msg)
-        logger.warning(msg)
-        return [], None
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(aextract_toc_from_preamble(raw, filename, config, warnings=warnings))
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(
+            lambda: asyncio.run(aextract_toc_from_preamble(raw, filename, config, warnings=warnings))
+        ).result()
 
 
 def _render_headings_block(headings: list[tuple[str, int, int]]) -> str:
@@ -873,7 +916,7 @@ def _build_branch_prompt(
     return system, user
 
 
-def _call_branch_llm(
+def _default_call_branch_llm(
     *,
     llm_id: str,
     filename: str,
@@ -883,29 +926,47 @@ def _call_branch_llm(
     config: OutlineConfig,
     max_tokens: int | None,
 ) -> BranchOutline:
-    """One branch-enrichment LLM call: BAML first (robust JSON parsing), LangChain fallback."""
-    headings_block = _render_headings_block(branch_headings)
-    try:
-        from genai_tk.extra.structured.baml_util import (  # ty: ignore[import-not-found]  # optional BAML extra; LangChain fallback below
-            create_baml_options,
-        )
+    """One branch-enrichment LLM call using LinkML structured output."""
+    from genai_tk.core.factories.llm_factory import get_llm
 
-        from genai_graph.baml_client import b
+    system, user = _build_branch_prompt(
+        filename=filename,
+        branch_title=branch_title,
+        branch_headings=branch_headings,
+        branch_raw=branch_raw,
+        config=config,
+    )
+    llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    llm_instance = get_llm(llm_id, **llm_kwargs)
+    messages = [("system", system), ("user", user)]
+    return run_structured_extract(llm_instance, messages, BranchOutline)
 
-        baml_options = cast("BamlCallOptions", create_baml_options(llm_id) or {})
-        baml_result = b.ExtractBranchOutline(
+
+_call_branch_llm = _default_call_branch_llm
+
+
+async def _acall_branch_llm(
+    *,
+    llm_id: str,
+    filename: str,
+    branch_title: str,
+    branch_headings: list[tuple[str, int, int]],
+    branch_raw: str,
+    config: OutlineConfig,
+    max_tokens: int | None,
+) -> BranchOutline:
+    """Asynchronously enrich one document section branch using LinkML structured output."""
+    if _call_branch_llm is not _default_call_branch_llm:
+        res = _call_branch_llm(
+            llm_id=llm_id,
             filename=filename,
             branch_title=branch_title,
-            headings=headings_block,
-            raw=branch_raw,
-            max_description_words=config.max_description_words,
-            max_summary_words=config.max_summary_words,
-            summary_min_tokens=config.summary_min_tokens,
-            baml_options=baml_options,
+            branch_headings=branch_headings,
+            branch_raw=branch_raw,
+            config=config,
+            max_tokens=max_tokens,
         )
-        return _baml_result_to_model(BranchOutline, baml_result)
-    except Exception as exc:
-        logger.debug("BAML branch extraction unavailable ({}); using LangChain structured output", exc)
+        return await _maybe_await(res)
 
     from genai_tk.core.factories.llm_factory import get_llm
 
@@ -917,14 +978,12 @@ def _call_branch_llm(
         config=config,
     )
     llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
-    structured_llm = get_llm(llm_id, **llm_kwargs).with_structured_output(BranchOutline)
-    out = structured_llm.invoke([("system", system), ("user", user)])
-    if isinstance(out, BranchOutline):
-        return out
-    return BranchOutline.model_validate(out)
+    llm_instance = get_llm(llm_id, **llm_kwargs)
+    messages = [("system", system), ("user", user)]
+    return await linkml_extract(llm_instance, messages, BranchOutline)
 
 
-def _call_branch_llm_with_retry(
+def _default_call_branch_llm_with_retry(
     *,
     llm_id: str,
     filename: str,
@@ -934,12 +993,68 @@ def _call_branch_llm_with_retry(
     config: OutlineConfig,
     warnings: list[str],
 ) -> BranchOutline | None:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(
+            _acall_branch_llm_with_retry(
+                llm_id=llm_id,
+                filename=filename,
+                branch_title=branch_title,
+                branch_headings=branch_headings,
+                branch_raw=branch_raw,
+                config=config,
+                warnings=warnings,
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(
+            lambda: asyncio.run(
+                _acall_branch_llm_with_retry(
+                    llm_id=llm_id,
+                    filename=filename,
+                    branch_title=branch_title,
+                    branch_headings=branch_headings,
+                    branch_raw=branch_raw,
+                    config=config,
+                    warnings=warnings,
+                )
+            )
+        ).result()
+
+
+_call_branch_llm_with_retry = _default_call_branch_llm_with_retry
+
+
+async def _acall_branch_llm_with_retry(
+    *,
+    llm_id: str,
+    filename: str,
+    branch_title: str,
+    branch_headings: list[tuple[str, int, int]],
+    branch_raw: str,
+    config: OutlineConfig,
+    warnings: list[str],
+) -> BranchOutline | None:
+    if _call_branch_llm_with_retry is not _default_call_branch_llm_with_retry:
+        res = _call_branch_llm_with_retry(
+            llm_id=llm_id,
+            filename=filename,
+            branch_title=branch_title,
+            branch_headings=branch_headings,
+            branch_raw=branch_raw,
+            config=config,
+            warnings=warnings,
+        )
+        return await _maybe_await(res)
+
     max_tokens = config.llm_max_tokens
     context = f"{filename} branch [{branch_title}]"
     for attempt in range(2):
         started = time.monotonic()
         try:
-            res = _call_branch_llm(
+            res = await _acall_branch_llm(
                 llm_id=llm_id,
                 filename=filename,
                 branch_title=branch_title,
@@ -965,7 +1080,7 @@ def _call_branch_llm_with_retry(
     return None
 
 
-def _synthesize_document_summary(
+def _default_synthesize_document_summary(
     *,
     llm_id: str,
     filename: str,
@@ -977,28 +1092,6 @@ def _synthesize_document_summary(
 
     top_level_desc = "\n".join(f"- {e.title}: {e.description}" for e in section_entries[:15] if e.description)
     preamble_excerpt = preamble_text[:1500]
-    try:
-        from genai_tk.extra.structured.baml_util import (  # ty: ignore[import-not-found]  # optional BAML extra; LangChain fallback below
-            create_baml_options,
-        )
-
-        from genai_graph.baml_client import b
-
-        baml_options = cast("BamlCallOptions", create_baml_options(llm_id) or {})
-        baml_result = b.SynthesizeDocumentSummary(
-            filename=filename,
-            preamble_text=preamble_excerpt,
-            top_level_descriptions=top_level_desc,
-            max_description_words=config.max_description_words,
-            max_summary_words=config.max_summary_words,
-            baml_options=baml_options,
-        )
-        res = _baml_result_to_model(DocumentSummarySynthesis, baml_result)
-        return _clean_text(res.document_description, config.max_description_chars), _clean_text(
-            res.document_summary, config.max_summary_chars
-        )
-    except Exception as exc:
-        logger.debug("BAML summary synthesis unavailable ({}); using LangChain structured output", exc)
 
     system = f"""
         You generate the top-level document description and summary for a document library.
@@ -1015,10 +1108,9 @@ def _synthesize_document_summary(
         {top_level_desc}
     """
     try:
-        structured_llm = get_llm(llm_id).with_structured_output(DocumentSummarySynthesis)
-        res = structured_llm.invoke([("system", system), ("user", user)])
-        if not isinstance(res, DocumentSummarySynthesis):
-            res = DocumentSummarySynthesis.model_validate(res)
+        llm_instance = get_llm(llm_id)
+        messages = [("system", system), ("user", user)]
+        res = run_structured_extract(llm_instance, messages, DocumentSummarySynthesis)
         return _clean_text(res.document_description, config.max_description_chars), _clean_text(
             res.document_summary, config.max_summary_chars
         )
@@ -1027,7 +1119,59 @@ def _synthesize_document_summary(
     return f"Document: {filename}", ""
 
 
-def _summarize_branch_one(
+_synthesize_document_summary = _default_synthesize_document_summary
+
+
+async def _asynthesize_document_summary(
+    *,
+    llm_id: str,
+    filename: str,
+    preamble_text: str,
+    section_entries: list[OutlineEntry],
+    config: OutlineConfig,
+) -> tuple[str, str]:
+    if _synthesize_document_summary is not _default_synthesize_document_summary:
+        res = _synthesize_document_summary(
+            llm_id=llm_id,
+            filename=filename,
+            preamble_text=preamble_text,
+            section_entries=section_entries,
+            config=config,
+        )
+        return await _maybe_await(res)
+
+    from genai_tk.core.factories.llm_factory import get_llm
+
+    top_level_desc = "\n".join(f"- {e.title}: {e.description}" for e in section_entries[:15] if e.description)
+    preamble_excerpt = preamble_text[:1500]
+
+    system = f"""
+        You generate the top-level document description and summary for a document library.
+        - `document_description`: exactly ONE sentence, at most {config.max_description_words} words, stating what the document is and its scope.
+        - `document_summary`: 2-4 sentences, at most {config.max_summary_words} words, abstracting the main topics, entities, and periods covered.
+    """
+    user = f"""
+        Document: {filename}
+
+        Preamble excerpt:
+        {preamble_excerpt}
+
+        Major Sections / Tables:
+        {top_level_desc}
+    """
+    try:
+        llm_instance = get_llm(llm_id)
+        messages = [("system", system), ("user", user)]
+        res = await linkml_extract(llm_instance, messages, DocumentSummarySynthesis)
+        return _clean_text(res.document_description, config.max_description_chars), _clean_text(
+            res.document_summary, config.max_summary_chars
+        )
+    except Exception as exc:
+        logger.debug("Document summary synthesis failed for {}: {}", filename, exc)
+    return f"Document: {filename}", ""
+
+
+async def _asummarize_branch_one(
     branch: SectionBranch,
     filename: str,
     config: OutlineConfig,
@@ -1041,7 +1185,7 @@ def _summarize_branch_one(
     branch_raw = "\n\n".join(branch_text_parts)
 
     try:
-        res = _call_branch_llm_with_retry(
+        res = await _acall_branch_llm_with_retry(
             llm_id=llm_id,
             filename=filename,
             branch_title=branch.branch_title,
@@ -1083,7 +1227,25 @@ def _summarize_branch_one(
     return [OutlineEntry(title=s.title, level=s.level, description=None, summary=None) for s in branch.sections]
 
 
-def _summarize_branches_parallel(
+def _summarize_branch_one(
+    branch: SectionBranch,
+    filename: str,
+    config: OutlineConfig,
+    llm_id: str,
+    warnings: list[str],
+) -> list[OutlineEntry]:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_asummarize_branch_one(branch, filename, config, llm_id, warnings))
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(
+            lambda: asyncio.run(_asummarize_branch_one(branch, filename, config, llm_id, warnings))
+        ).result()
+
+
+async def _asummarize_branches_parallel(
     raw: str,
     algo_headings: list[tuple[str, int, int]],
     filename: str,
@@ -1097,7 +1259,7 @@ def _summarize_branches_parallel(
     # If only 1 small branch and <= 4 headings (or 0 headings as in plain prose):
     if len(branches) <= 1 and len(algo_headings) <= 4:
         cleaned = _clean_markdown_for_prompt(raw)
-        outline = _call_llm_with_retry(
+        outline = await _acall_llm_with_retry(
             llm_id=llm_id,
             filename=filename,
             raw=cleaned,
@@ -1121,19 +1283,15 @@ def _summarize_branches_parallel(
             llm_calls=0,
         )
 
-    workers = min(len(branches), max(1, config.workers))
-    total_llm_calls = 0
+    sem = asyncio.Semaphore(max(1, config.workers))
 
-    def _run_branch(b: SectionBranch) -> list[OutlineEntry]:
-        return _summarize_branch_one(b, filename, config, llm_id, warnings)
+    async def _run_branch(b: SectionBranch) -> list[OutlineEntry]:
+        async with sem:
+            return await _asummarize_branch_one(b, filename, config, llm_id, warnings)
 
-    if workers <= 1:
-        branch_results = [_run_branch(b) for b in branches]
-    else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            branch_results = list(pool.map(_run_branch, branches))
+    branch_results = await asyncio.gather(*[_run_branch(b) for b in branches])
 
-    total_llm_calls += len(branches)
+    total_llm_calls = len(branches)
     all_entries: list[OutlineEntry] = []
     for br in branch_results:
         all_entries.extend(br)
@@ -1147,7 +1305,7 @@ def _summarize_branches_parallel(
     if not doc_desc:
         sections = slice_sections(raw, algo_headings)
         preamble_text = sections[0].text if sections and sections[0].level == 0 else ""
-        doc_desc, doc_sum = _synthesize_document_summary(
+        doc_desc, doc_sum = await _asynthesize_document_summary(
             llm_id=llm_id,
             filename=filename,
             preamble_text=preamble_text,
@@ -1164,6 +1322,43 @@ def _summarize_branches_parallel(
     cleaned_outline = _clean_outline(doc_outline, config)
     aligned_outline = _align_outline(cleaned_outline, algo_headings)
     return OutlineResult(outline=aligned_outline, llm_calls=total_llm_calls)
+
+
+def _summarize_branches_parallel(
+    raw: str,
+    algo_headings: list[tuple[str, int, int]],
+    filename: str,
+    config: OutlineConfig,
+    warnings: list[str],
+    preamble_toc: DocumentTocPreamble | None = None,
+) -> OutlineResult:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(
+            _asummarize_branches_parallel(
+                raw=raw,
+                algo_headings=algo_headings,
+                filename=filename,
+                config=config,
+                warnings=warnings,
+                preamble_toc=preamble_toc,
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(
+            lambda: asyncio.run(
+                _asummarize_branches_parallel(
+                    raw=raw,
+                    algo_headings=algo_headings,
+                    filename=filename,
+                    config=config,
+                    warnings=warnings,
+                    preamble_toc=preamble_toc,
+                )
+            )
+        ).result()
 
 
 def _build_prompt(*, filename: str, raw: str, config: OutlineConfig) -> tuple[str, str]:
@@ -1205,7 +1400,7 @@ def _build_prompt(*, filename: str, raw: str, config: OutlineConfig) -> tuple[st
     return system, user
 
 
-def _call_llm(
+def _default_call_llm(
     *,
     llm_id: str,
     filename: str,
@@ -1214,32 +1409,13 @@ def _call_llm(
     max_tokens: int | None,
     headings: list[tuple[str, int, int]] | None = None,
 ) -> DocumentOutline:
-    """The LLM call boundary — isolated so tests can substitute a fake implementation."""
+    """The synchronous LLM call boundary — isolated so tests can substitute a fake implementation."""
     from genai_tk.core.factories.llm_factory import get_llm
 
     target_headings = headings if headings is not None else detect_headings(raw)
     system, _ = _build_prompt(filename=filename, raw=raw, config=config)
     headings_block = _render_headings_block(target_headings)
     cleaned_doc = _clean_markdown_for_prompt(raw)
-    try:
-        from genai_tk.extra.structured.baml_util import (  # ty: ignore[import-not-found]  # optional BAML extra; LangChain fallback below
-            create_baml_options,
-        )
-
-        from genai_graph.baml_client import b
-
-        baml_options = cast("BamlCallOptions", create_baml_options(llm_id) or {})
-        baml_result = b.ExtractOutline(
-            filename=filename,
-            headings=headings_block,
-            raw=cleaned_doc,
-            max_description_words=config.max_description_words,
-            max_summary_words=config.max_summary_words,
-            baml_options=baml_options,
-        )
-        return _baml_result_to_model(DocumentOutline, baml_result)
-    except Exception as exc:
-        logger.debug("BAML outline extraction unavailable ({}); using LangChain structured output", exc)
 
     user = f"""Document: {filename}
 
@@ -1249,14 +1425,56 @@ def _call_llm(
 {cleaned_doc}
 --- end document ---"""
     llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
-    structured_llm = get_llm(llm_id, **llm_kwargs).with_structured_output(DocumentOutline)
-    result = structured_llm.invoke([("system", system), ("user", user)])
-    if isinstance(result, DocumentOutline):
-        return result
-    return DocumentOutline.model_validate(result)
+    llm_instance = get_llm(llm_id, **llm_kwargs)
+    messages = [("system", system), ("user", user)]
+    return run_structured_extract(llm_instance, messages, DocumentOutline)
 
 
-def _call_llm_with_retry(
+_call_llm = _default_call_llm
+
+
+async def _acall_llm(
+    *,
+    llm_id: str,
+    filename: str,
+    raw: str,
+    config: OutlineConfig,
+    max_tokens: int | None,
+    headings: list[tuple[str, int, int]] | None = None,
+) -> DocumentOutline:
+    """The async LLM call boundary — delegates to _call_llm if monkeypatched, else runs linkml_extract."""
+    if _call_llm is not _default_call_llm:
+        res = _call_llm(
+            llm_id=llm_id,
+            filename=filename,
+            raw=raw,
+            config=config,
+            max_tokens=max_tokens,
+            headings=headings,
+        )
+        return await _maybe_await(res)
+
+    from genai_tk.core.factories.llm_factory import get_llm
+
+    target_headings = headings if headings is not None else detect_headings(raw)
+    system, _ = _build_prompt(filename=filename, raw=raw, config=config)
+    headings_block = _render_headings_block(target_headings)
+    cleaned_doc = _clean_markdown_for_prompt(raw)
+
+    user = f"""Document: {filename}
+
+--- headings detected in this document (return one section per heading, in this order) ---
+{headings_block}
+--- full document ---
+{cleaned_doc}
+--- end document ---"""
+    llm_kwargs: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens is not None else {}
+    llm_instance = get_llm(llm_id, **llm_kwargs)
+    messages = [("system", system), ("user", user)]
+    return await linkml_extract(llm_instance, messages, DocumentOutline)
+
+
+def _default_call_llm_with_retry(
     *,
     llm_id: str,
     filename: str,
@@ -1265,13 +1483,64 @@ def _call_llm_with_retry(
     warnings: list[str],
     headings: list[tuple[str, int, int]] | None = None,
 ) -> DocumentOutline | None:
-    """Call the LLM, retrying once with a larger completion budget on a length-limit failure."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(
+            _acall_llm_with_retry(
+                llm_id=llm_id,
+                filename=filename,
+                raw=raw,
+                config=config,
+                warnings=warnings,
+                headings=headings,
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(
+            lambda: asyncio.run(
+                _acall_llm_with_retry(
+                    llm_id=llm_id,
+                    filename=filename,
+                    raw=raw,
+                    config=config,
+                    warnings=warnings,
+                    headings=headings,
+                )
+            )
+        ).result()
+
+
+_call_llm_with_retry = _default_call_llm_with_retry
+
+
+async def _acall_llm_with_retry(
+    *,
+    llm_id: str,
+    filename: str,
+    raw: str,
+    config: OutlineConfig,
+    warnings: list[str],
+    headings: list[tuple[str, int, int]] | None = None,
+) -> DocumentOutline | None:
+    if _call_llm_with_retry is not _default_call_llm_with_retry:
+        res = _call_llm_with_retry(
+            llm_id=llm_id,
+            filename=filename,
+            raw=raw,
+            config=config,
+            warnings=warnings,
+            headings=headings,
+        )
+        return await _maybe_await(res)
+
     max_tokens = config.llm_max_tokens
     context = f"{filename} outline"
     for attempt in range(2):
         started = time.monotonic()
         try:
-            outline = _call_llm(
+            outline = await _acall_llm(
                 llm_id=llm_id,
                 filename=filename,
                 raw=raw,
@@ -1316,7 +1585,7 @@ def _write_cached(cache_path: Path, result: OutlineResult) -> None:
         logger.warning("Could not write outline cache {}: {}", cache_path, exc)
 
 
-def extract_outline(
+async def aextract_outline(
     md_text: str,
     text_digest: str,
     filename: str,
@@ -1324,7 +1593,7 @@ def extract_outline(
     *,
     warnings: list[str],
 ) -> OutlineResult:
-    """Extract a document's outline (TOC + summaries), cache-addressed by *text_digest*.
+    """Asynchronously extract a document's outline (TOC + summaries), cache-addressed by *text_digest*.
 
     Idempotent: a fresh cache hit returns the stored result without an LLM call.
     Supports multi-tier structure discovery:
@@ -1360,7 +1629,7 @@ def extract_outline(
     if strategy == "algo":
         algo_headings = detect_headings(md_text)
     elif strategy == "toc_preamble":
-        anchored, toc_obj = extract_toc_from_preamble(md_text, filename, config, warnings=warnings)
+        anchored, toc_obj = await aextract_toc_from_preamble(md_text, filename, config, warnings=warnings)
         algo_headings = anchored or detect_headings(md_text)
         preamble_toc_used = bool(anchored)
     elif strategy == "llm_full":
@@ -1370,7 +1639,7 @@ def extract_outline(
         toc_text, _s, _e = _extract_toc_excerpt(md_text)
         # If a printed TOC exists and there are few native markdown headings (<10), extract via preamble
         if toc_text is not None and len([h for h in raw_headings if h[1] > 0]) < 10:
-            anchored, toc_obj = extract_toc_from_preamble(md_text, filename, config, warnings=warnings)
+            anchored, toc_obj = await aextract_toc_from_preamble(md_text, filename, config, warnings=warnings)
             if len(anchored) >= 3:
                 algo_headings = anchored
                 preamble_toc_used = True
@@ -1416,7 +1685,7 @@ def extract_outline(
         return result
 
     # Summaries requested: use hierarchical parallel branch summarization
-    result = _summarize_branches_parallel(
+    result = await _asummarize_branches_parallel(
         raw=md_text,
         algo_headings=algo_headings,
         filename=filename,
@@ -1430,3 +1699,68 @@ def extract_outline(
     if cache_path is not None:
         _write_cached(cache_path, result)
     return result
+
+
+def extract_outline(
+    md_text: str,
+    text_digest: str,
+    filename: str,
+    config: OutlineConfig,
+    *,
+    warnings: list[str],
+) -> OutlineResult:
+    """Extract a document's outline (TOC + summaries), cache-addressed by *text_digest*.
+
+    Idempotent: a fresh cache hit returns the stored result without an LLM call.
+    Supports multi-tier structure discovery:
+    - ``algo``: fast deterministic heading parsing (markdown-it + domain heuristics)
+    - ``toc_preamble``: extracts printed TOC from preamble using LLM and anchors to body lines
+    - ``llm_full``: full document outline extraction
+    - ``auto``: chooses preamble TOC when a printed TOC exists in preamble, native markdown
+      when rich Markdown headings are present, and heuristic fallback otherwise.
+
+    Args:
+        md_text: Full Markdown document text.
+        text_digest: Buffer digest of the Markdown text (cache key).
+        filename: Document filename, for prompt context and log messages.
+        config: Outline policy and LLM settings.
+        warnings: List to append human-readable warnings to.
+
+    Returns:
+        `OutlineResult`; ``.outline`` is None when degraded.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(aextract_outline(md_text, text_digest, filename, config, warnings=warnings))
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(
+            lambda: asyncio.run(aextract_outline(md_text, text_digest, filename, config, warnings=warnings))
+        ).result()
+
+
+async def aextract_outlines_batch(
+    documents: Sequence[tuple[str, str, str]],
+    config: OutlineConfig,
+    concurrency: int = 4,
+) -> list[tuple[OutlineResult, list[str]]]:
+    """Asynchronously extract outlines for multiple documents concurrently.
+
+    Args:
+        documents: Sequence of (md_text, text_digest, filename) tuples.
+        config: Outline policy and LLM settings.
+        concurrency: Maximum number of documents to process simultaneously.
+
+    Returns:
+        List of (OutlineResult, warnings) tuples matching the order of input documents.
+    """
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def _one(md_text: str, text_digest: str, filename: str) -> tuple[OutlineResult, list[str]]:
+        local_warnings: list[str] = []
+        async with sem:
+            res = await aextract_outline(md_text, text_digest, filename, config, warnings=local_warnings)
+            return res, local_warnings
+
+    return list(await asyncio.gather(*[_one(t, d, f) for t, d, f in documents]))

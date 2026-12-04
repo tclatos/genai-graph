@@ -57,10 +57,6 @@ ladybug-explorer:
         kuzudb/explorer:latest &
     xdg-open http://localhost:8000
 
-[doc('Generate BAML Python client from baml_src')]
-baml-generate:
-    uv run baml-cli generate --from ./genai_graph/ekg/baml_src
-
 # ─── Infrastructure ─────────────────────────────────────────────────────────
 
 [doc('Start Postgres + pgvector container')]

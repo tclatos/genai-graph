@@ -6,9 +6,6 @@
 
 
 ekg_local:
-  :env: # Overide envivonment variable 
-    BAML_LOG: "warn"
-
   paths:
     data_root : ${oc.env:ONEDRIVE, null}/prj/atos-kg/data
     ekg_data : "${oc.env:ONEDRIVE, null}/KORTEX_EKG/proto/input_data/"
@@ -50,7 +47,7 @@ ekg_local:
     - genai_tk.extra.commands_extra.ExtraCommands
     - genai_tk.workflow.rag.commands_rag.RagCommands
     - genai_tk.agents.commands_agents.AgentCommands
-    - genai_tk.extra.structured.commands_baml.BamlCommands
+    - genai_tk.extra.structured.commands_linkml.LinkMLCommands
     - genai_graph.core.commands_ekg.EkgCommands
     - genai_graph.core.commands_docgraph.DocGraphCommands
     - genai_graph.neo4j_import.commands.Neo4jCommands
@@ -74,12 +71,5 @@ ekg_local:
       username : tcl
       password: ${oc.env:NEO4_PASSWORD, null}
     default: *ladybug_local
-
-  structured:
-
-    rainbow: &default_baml_client
-      baml_client: genai_graph.ekg.baml_client
-
-    default: *default_baml_client
 
 

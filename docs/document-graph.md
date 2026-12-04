@@ -84,15 +84,15 @@ becomes a `Folder`. `ingest_document_graph` builds the schema, parses each file'
 heading hierarchy, and MERGEs everything in one call; pass `force=True` to rebuild
 sections for documents already in the graph (e.g. after a heading edit).
 
-### `MarkdownBamlFactory` (inline BAML entity extraction)
+### `MarkdownBamlFactory` / `LinkMLGraphFactory` (inline entity extraction)
 
 Subclass it to extract structured entities directly from Markdown, without a
-separate JSON-extraction step. Extracted results are cached as JSON build artifacts
-(keyed by mtime) so re-runs are cheap:
+separate JSON-extraction step. Extracted results can use `LinkMLProcessor` or structured output:
 
 ```python
 from genai_graph.kg.factories import MarkdownBamlFactory
 from genai_graph.kg.schema import GraphSchema
+from genai_tk.extra.structured.linkml_processor import LinkMLProcessor
 from pydantic import BaseModel
 
 
@@ -102,9 +102,7 @@ class MyEntityGraph(MarkdownBamlFactory):
         return GraphSchema(root_model_class=MyEntity, nodes=[MyEntityNode, *nodes], relations=relations)
 
     def extract_from_markdown(self, md_text: str) -> BaseModel:
-        from genai_tk.extra.structured.baml_processor import BamlStructuredProcessor
-
-        processor = BamlStructuredProcessor(model_cls=MyEntity, function_name="ExtractMyEntity", kvstore_id="")
+        processor = LinkMLProcessor(model_cls=MyEntity, llm="default")
         return processor.analyze_document("doc", md_text)
 ```
 

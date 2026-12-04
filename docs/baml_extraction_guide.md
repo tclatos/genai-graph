@@ -1,9 +1,12 @@
 # BAML Extraction and Graph Factory Creation Guide
 
-This guide covers genai-graph–specific patterns for creating graph factories that consume
-BAML-extracted data. For BAML setup fundamentals (writing `.baml` files, generating Python
-types, configuring the LLM client, and running `cli baml extract`), see the
-[genai-tk BAML documentation](../../genai-tk/docs/baml.md).
+> **Note (Migration)**: BAML has been replaced by LinkML and structured output across the toolkit.
+> For new pipelines, prefer LinkML schemas (`.yaml`) with `LinkMLProcessor` and `LinkMLGraphFactory`.
+> See [LinkML Metamodels and KG Factory](design/08_linkml_metamodels_and_kg_factory.md) and
+> [Replacing BAML with LinkML](studies/BAML_replacemenent_with_LinkML.md) for full details.
+
+This legacy guide covers historical patterns for creating graph factories that consume
+BAML-extracted data.
 
 ## Quick Reference
 

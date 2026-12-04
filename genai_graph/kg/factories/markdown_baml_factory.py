@@ -159,6 +159,10 @@ class MarkdownBamlFactory(DocumentMixin, KgFactory):
         root = Path(resolve_config_path(self.json_cache_root))
         return root / model_name / f"{md_path.stem}.json"
 
+    def build_schema(self) -> GraphSchema:
+        """Build and return the graph schema (subclasses must implement)."""
+        raise NotImplementedError("Subclasses must implement build_schema()")
+
     @staticmethod
     def _cache_fresh(cache_path: Path, md_path: Path) -> bool:
         try:
@@ -166,6 +170,6 @@ class MarkdownBamlFactory(DocumentMixin, KgFactory):
         except OSError:
             return False
 
-    def build_schema(self) -> GraphSchema:
-        """Build and return the graph schema (subclasses must implement)."""
-        raise NotImplementedError("Subclasses must implement build_schema()")
+
+# Modern name alias for MarkdownBamlFactory
+MarkdownExtractionFactory = MarkdownBamlFactory

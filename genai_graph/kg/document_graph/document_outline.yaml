@@ -1,0 +1,124 @@
+id: https://w3id.org/genai-graph/document-outline
+name: document_outline
+title: Document Outline and Table of Contents Extraction Schema
+description: >-
+  LinkML schema defining structured document outline, table of contents (TOC),
+  section summaries, and document overview models for Document Graph extraction.
+imports:
+  - linkml:types
+prefixes:
+  docoutline: https://w3id.org/genai-graph/document-outline/
+  linkml: https://w3id.org/linkml/
+default_prefix: docoutline
+default_range: string
+
+classes:
+  TocPreambleEntry:
+    description: One section or table in the extracted Table of Contents.
+    attributes:
+      title:
+        range: string
+        required: true
+        description: Heading or section title as listed in the Table of Contents
+      level:
+        range: integer
+        required: false
+        description: "Hierarchical level: 1 (Part/Chapter/Major Section), 2 (Item/Section), 3 (Table/Note/Subsection)"
+      page:
+        range: string
+        required: false
+        description: Page number or identifier if given in the TOC, otherwise null
+
+  DocumentTocPreamble:
+    tree_root: true
+    description: Structured-output schema for TOC extraction from document preamble.
+    attributes:
+      document_title:
+        range: string
+        required: false
+        description: Title of the document if identified
+      document_description:
+        range: string
+        required: false
+        description: "ONE plain-text sentence, at most 20 words, on the whole document"
+      document_summary:
+        range: string
+        required: false
+        description: "2-4 plain-text sentences, at most 60 words, abstracting the whole document"
+      entries:
+        range: TocPreambleEntry
+        multivalued: true
+        inlined_as_list: true
+        required: false
+        description: Ordered list of TOC entries
+
+  OutlineEntry:
+    description: One section in the LLM's table of contents for a document.
+    attributes:
+      title:
+        range: string
+        required: true
+        description: "The heading text EXACTLY as it appears on its own line in the document (used to locate it)."
+      level:
+        range: integer
+        required: true
+        description: "Heading level, 1 (top) to 6, inferred from numbering/TOC/indentation."
+      description:
+        range: string
+        required: false
+        description: >-
+          One plain-text sentence (<=20 words) naming concrete subject matter (entities, metrics,
+          products, scope) found under the heading. null for structural dividers with no real body.
+          Never restate the title.
+      summary:
+        range: string
+        required: false
+        description: "Only for substantial sections: 2-3 plain-text sentences, at most 60 words."
+      keywords:
+        range: string
+        multivalued: true
+        required: false
+        description: "3-7 specific search keywords/entities/topics for this section"
+
+  DocumentOutline:
+    tree_root: true
+    description: Structured-output schema for one outline-extraction LLM call.
+    attributes:
+      document_description:
+        range: string
+        required: true
+        description: "ONE plain-text sentence, at most 20 words, on the whole document."
+      document_summary:
+        range: string
+        required: true
+        description: "2-4 plain-text sentences, at most 60 words, abstracting the document."
+      sections:
+        range: OutlineEntry
+        multivalued: true
+        inlined_as_list: true
+        required: true
+        description: Every section in document order; titles must appear verbatim.
+
+  BranchOutline:
+    tree_root: true
+    description: Structured output for one branch's section descriptions.
+    attributes:
+      sections:
+        range: OutlineEntry
+        multivalued: true
+        inlined_as_list: true
+        required: true
+        description: Every requested section in this branch, in exact order
+
+  DocumentSummarySynthesis:
+    tree_root: true
+    description: Structured output for whole-document description and summary.
+    attributes:
+      document_description:
+        range: string
+        required: true
+        description: "ONE plain-text sentence, at most 20 words, on the whole document"
+      document_summary:
+        range: string
+        required: true
+        description: "2-4 plain-text sentences, at most 60 words, abstracting the whole document"

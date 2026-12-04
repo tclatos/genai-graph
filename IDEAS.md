@@ -1,3 +1,6 @@
+Move _run_structured_extract to genaiètk
+
+
 #
 
 Warnings: 

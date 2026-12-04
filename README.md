@@ -397,7 +397,7 @@ See [docs/README.md](docs/README.md) for the master topic-by-topic documentation
 | [docs/graph_construction.md](docs/graph_construction.md) | Factory architecture, canonical types, schema merging, and CLI reference |
 | [docs/workflows.md](docs/workflows.md) | Workflow DSL for KG pipelines; Prefect task orchestration |
 | [docs/prefect_dag_pipeline.md](docs/prefect_dag_pipeline.md) | Prefect DAG internals and task concurrency model |
-| [docs/baml_extraction_guide.md](docs/baml_extraction_guide.md) | Type-safe structured LLM extraction with BAML integration |
+| [docs/design/08_linkml_metamodels_and_kg_factory.md](docs/design/08_linkml_metamodels_and_kg_factory.md) | Type-safe structured LLM extraction with LinkML integration |
 | [docs/kg_explorer.md](docs/kg_explorer.md) | Streamlit KG Explorer, Cypher console, and D3 interactive visualization |
 | [docs/SKILLS.md](docs/SKILLS.md) | Skills architecture guide, scaffolding instructions, and tier overview |
 | [docs/studies/README.md](docs/studies/README.md) | Empirical studies, benchmark surveys, and codebase audit reports |

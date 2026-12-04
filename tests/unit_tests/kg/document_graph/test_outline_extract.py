@@ -360,6 +360,29 @@ class TestSectionBranching:
         assert descs[0] is None  # restatement dropped
         assert descs[1] == "Server CPUs, GPUs and DPUs."  # substantive kept
 
+
+@pytest.mark.unit
+class TestLinkMLContractAndExtraction:
+    def test_linkml_contract_loads(self) -> None:
+        from genai_graph.kg.document_graph.outline_extract import _get_outline_contract
+
+        contract = _get_outline_contract()
+        assert contract is not None
+        classes = contract.schemaview.all_classes()
+        assert "DocumentOutline" in classes
+        assert "BranchOutline" in classes
+        assert "DocumentTocPreamble" in classes
+        assert "OutlineEntry" in classes
+        assert "TocPreambleEntry" in classes
+        assert "DocumentSummarySynthesis" in classes
+
+    def test_no_baml_dependency_imported(self) -> None:
+        import sys
+
+        assert "baml_py" not in sys.modules
+        assert "baml_lib" not in sys.modules
+        assert "genai_graph.baml_client" not in sys.modules
+
     def test_branch_summarization_matches_tolerantly_across_whitespace(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -410,3 +433,61 @@ class TestSectionBranching:
         assert len(entries) == 1
         assert entries[0].title == "ALKO OY\t\t\t\t\t[SUPPLIER’S NAME]"
         assert entries[0].description == "Execution and signature blocks of the contracting parties."
+
+    @pytest.mark.anyio
+    async def test_aextract_outline_async(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from genai_graph.kg.document_graph.outline_extract import aextract_outline
+
+        monkeypatch.setattr("genai_graph.kg.document_graph.outline_extract._context_window_for", lambda llm_id: None)
+        monkeypatch.setattr("genai_graph.kg.document_graph.outline_extract._call_llm", lambda **kwargs: _outline())
+        config = _config(tmp_path)
+        warnings: list[str] = []
+
+        md_text = "# Title\n\n## Section A\n\nbody\n"
+        result = await aextract_outline(md_text, "async_deadbeef", "doc.md", config, warnings=warnings)
+
+        assert result.outline is not None
+        assert result.degraded is False
+        assert result.llm_calls == 1
+        assert len(result.outline.sections) == 2
+
+    @pytest.mark.anyio
+    async def test_aextract_outlines_batch_concurrent(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from genai_graph.kg.document_graph.outline_extract import aextract_outlines_batch
+
+        monkeypatch.setattr("genai_graph.kg.document_graph.outline_extract._context_window_for", lambda llm_id: None)
+        monkeypatch.setattr("genai_graph.kg.document_graph.outline_extract._call_llm", lambda **kwargs: _outline())
+        config = _config(tmp_path)
+
+        docs = [
+            ("# Doc 1\n\n## S1\nText\n", "digest1", "doc1.md"),
+            ("# Doc 2\n\n## S2\nText\n", "digest2", "doc2.md"),
+            ("# Doc 3\n\n## S3\nText\n", "digest3", "doc3.md"),
+        ]
+        results = await aextract_outlines_batch(docs, config, concurrency=2)
+
+        assert len(results) == 3
+        for res, _warns in results:
+            assert res.outline is not None
+            assert len(res.outline.sections) == 2
+
+    @pytest.mark.anyio
+    async def test_document_graph_factory_aextract_outlines(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
+
+        doc1 = tmp_path / "doc1.md"
+        doc1.write_text("# Doc 1\n\n## S1\nText\n", encoding="utf-8")
+        doc2 = tmp_path / "doc2.md"
+        doc2.write_text("# Doc 2\n\n## S2\nText\n", encoding="utf-8")
+
+        monkeypatch.setattr("genai_graph.kg.document_graph.outline_extract._context_window_for", lambda llm_id: None)
+        monkeypatch.setattr("genai_graph.kg.document_graph.outline_extract._call_llm", lambda **kwargs: _outline())
+
+        factory = DocumentGraphFactory(sources=[str(tmp_path)], outline_config=_config(tmp_path / "cache"))
+        stats = await factory.aextract_outlines(concurrency=2)
+
+        assert stats.total_files == 2
+        assert stats.degraded_count == 0
+        assert stats.llm_calls == 2

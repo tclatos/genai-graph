@@ -2,7 +2,7 @@
 
 This module provides functionality to generate comprehensive, LLM-friendly
 documentation of graph schemas, including node types, relationships,
-properties, descriptions from BAML files, and indexed fields.
+properties, LinkML/Pydantic descriptions, and indexed fields.
 
 Helper functions shared with :mod:`resolved` live in :mod:`_helpers`.
 """
@@ -78,7 +78,9 @@ def _load_schema(graph_name: str) -> GraphSchema:
         raise ValueError(f"Unknown graph '{graph_name}': {e}") from e
 
 
-def format_schema_description(schema: GraphSchema, baml_docs: dict[str, Any], print_enums: bool = True) -> str:
+def format_schema_description(
+    schema: GraphSchema, baml_docs: dict[str, Any] | None = None, print_enums: bool = True
+) -> str:
     """Format schema as a compact, token-efficient description.
 
     Delegates to :class:`~genai_graph.kg.schema.resolved.ResolvedSchema` which
@@ -86,7 +88,8 @@ def format_schema_description(schema: GraphSchema, baml_docs: dict[str, Any], pr
 
     Args:
         schema: The graph schema to format.
-        baml_docs: Parsed BAML documentation containing descriptions.
+        baml_docs: Optional legacy documentation dictionary (deprecated; descriptions
+            are now supplied via LinkML documentation on the GraphSchema).
         print_enums: Whether to include enumeration types (default: True).
 
     Returns:

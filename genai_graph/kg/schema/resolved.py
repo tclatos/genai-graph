@@ -1,7 +1,7 @@
 """Canonical in-memory schema representation.
 
 ``ResolvedSchema`` is the single source of truth for a fully-enriched graph
-schema.  It is built once from ``GraphSchema`` + BAML descriptions and then
+schema.  It is built once from ``GraphSchema`` + LinkML/Pydantic descriptions and then
 renders to all output formats:
 
 - ``.to_markdown()``   → LLM-facing prompt text (replaces ``format_schema_description``)
@@ -159,12 +159,10 @@ class ResolvedSchema(BaseModel):
             schema: The raw graph schema (from registry or factory).
             graph_names: Names of the graph factories included (for metadata).
             print_enums: Whether to resolve and include enumeration types.
-            descriptions: Optional pre-parsed BAML/custom description dict with
-                keys ``classes``, ``fields``, ``enums``.  When ``None``, field
-                and class descriptions fall back to Pydantic ``Field(description
-                =...)`` and docstrings only.  Pass the result of
-                ``_parse_baml_descriptions(your_baml_file_map)`` to enrich with
-                BAML ``@description`` annotations.
+            descriptions: Optional pre-parsed description dict with keys ``classes``,
+                ``fields``, ``enums``. When ``None``, field and class descriptions
+                fall back to LinkML documentation (`schema.documentation`),
+                Pydantic ``Field(description=...)``, and docstrings.
         """
         baml_docs = (
             _parse_baml_descriptions(None)

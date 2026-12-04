@@ -1,6 +1,6 @@
 """Data lineage utilities for Knowledge Graph artifacts.
 
-This module discovers BAML-generated JSON files used to build the
+This module discovers extracted JSON/LinkML files used to build the
 knowledge graph and links them back to their originating Markdown and
 source documents.
 

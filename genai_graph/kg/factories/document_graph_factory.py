@@ -251,8 +251,8 @@ class DocumentGraphFactory(KgFactory):
         assert self.outline_config is not None
         return extract_outline(text, text_digest, filename, self.outline_config, warnings=self._outline_warnings)
 
-    def extract_outlines(self, workers: int = 4) -> OutlineStats:
-        """Pre-extract (and cache) outlines for every discovered file, in parallel.
+    async def aextract_outlines(self, concurrency: int = 4) -> OutlineStats:
+        """Asynchronously pre-extract (and cache) outlines for every discovered file, in parallel.
 
         No database access: it only reads files and warms the content-addressed
         outline cache, so the subsequent ingest pass reads each outline from disk
@@ -260,27 +260,28 @@ class DocumentGraphFactory(KgFactory):
         when ``outline_config`` is set. A no-op (empty stats) when there is no
         ``outline_config`` or no files.
         """
+        import asyncio
+
         from genai_tk.utils.hashing import buffer_digest
+
+        from genai_graph.kg.document_graph.outline_extract import aextract_outline
 
         files = self._get_files()
         outline_config = self.outline_config
         if outline_config is None or not files:
             return OutlineStats()
 
-        def _one(path: Path) -> tuple[OutlineResult, list[str]]:
-            text = path.read_text(encoding="utf-8", errors="replace")
-            text_digest = buffer_digest(text.encode("utf-8"))
-            local_warnings: list[str] = []
-            result = extract_outline(text, text_digest, path.name, outline_config, warnings=local_warnings)
-            return result, local_warnings
+        sem = asyncio.Semaphore(max(1, concurrency))
 
-        if workers <= 1:
-            pairs: list[tuple[OutlineResult, list[str]]] = [_one(p) for p in files]
-        else:
-            from concurrent.futures import ThreadPoolExecutor
+        async def _one(path: Path) -> tuple[OutlineResult, list[str]]:
+            async with sem:
+                text = await asyncio.to_thread(path.read_text, encoding="utf-8", errors="replace")
+                text_digest = buffer_digest(text.encode("utf-8"))
+                local_warnings: list[str] = []
+                result = await aextract_outline(text, text_digest, path.name, outline_config, warnings=local_warnings)
+                return result, local_warnings
 
-            with ThreadPoolExecutor(max_workers=workers) as ex:
-                pairs = list(ex.map(_one, files))
+        pairs = await asyncio.gather(*[_one(p) for p in files])
 
         degraded = 0
         llm_calls = 0
@@ -297,6 +298,22 @@ class DocumentGraphFactory(KgFactory):
             llm_calls,
         )
         return OutlineStats(total_files=len(files), degraded_count=degraded, llm_calls=llm_calls, warnings=warnings)
+
+    def extract_outlines(self, workers: int = 4) -> OutlineStats:
+        """Pre-extract (and cache) outlines for every discovered file, in parallel.
+
+        Synchronous wrapper for :meth:`aextract_outlines`.
+        """
+        import asyncio
+        from concurrent.futures import ThreadPoolExecutor
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.aextract_outlines(concurrency=workers))
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(lambda: asyncio.run(self.aextract_outlines(concurrency=workers))).result()
 
     def _build_bundle(self, path: Path, tree: FolderTree, content_hash: str) -> DocumentGraphBundle:
         from genai_tk.utils.hashing import buffer_digest

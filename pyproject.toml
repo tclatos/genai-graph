@@ -23,7 +23,6 @@ dependencies = [
     # "modal>=1.0.5", # Serverless cloud platform
     "python-dotenv>=1.1.1",     # Environment variables
     "beartype>=0.21.0",         # Run time type checking
-    "baml-py==0.223.0",         # FIXED VERSION to avoid to re-generate BAML sources with each new version of baml-py. Update this version when you want to update the BAML sources.
     "langchain-classic>=1.0.0",
     # "gpt-researcher>=0.13.3",
     "pandas>=2.3.3",
@@ -34,7 +33,7 @@ dependencies = [
     "prefect>=3.6.7",
     "sqlmodel>=0.0.31",
     "xxhash>=3.6.0",
-    "baml-lib>=0.42.0",
+    "json-repair>=0.64.0",
     "chonkie>=1.5.2",
     "tokenizers>=0.21.0",           # Hugging Face tokenizers (for chonkie)
     "lingua-language-detector>=2.0.2", # Accurate language detection
@@ -231,9 +230,7 @@ convention = "google"
 [tool.ty]
 # Type checker: run with `just ty` (or `uv run ty check`).
 [tool.ty.src]
-# Generated BAML client code is not hand-written; third-party sources under
-# .venv are attribution noise.
-exclude = ["genai_graph/baml_client", ".venv", "tests"]
+exclude = [".venv", "tests"]
 
 [tool.ty.environment]
 python-version = "3.12"

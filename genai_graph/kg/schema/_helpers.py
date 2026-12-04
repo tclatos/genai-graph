@@ -1,13 +1,11 @@
 """KG-schema helper functions.
 
 Generic Pydantic and type-annotation utilities live in
-``genai_tk.utils.pydantic_utils.common``; generic BAML text-parsing utilities
-live in ``genai_tk.extra.structured.baml_util``.
+``genai_tk.utils.pydantic_utils.common``.
 
 This module contains only knowledge-graph-domain helpers:
 
-- Optional BAML description loading (injectable via ``baml_file_map`` parameter)
-- Node / field / relation description extraction (uses GraphNode API)
+- Node / field / relation description extraction (uses GraphNode API and LinkML documentation)
 - Enum collection from a GraphSchema
 - Ladybug type mapping
 """
@@ -25,12 +23,15 @@ _humanize_type_compact = humanize_type
 
 
 # ---------------------------------------------------------------------------
-# Description loading (fallback empty dict when BAML is not present)
+# Description loading (fallback empty dict when legacy BAML is not present)
 # ---------------------------------------------------------------------------
 
 
 def _parse_baml_descriptions(baml_file_map: dict[str, str] | None = None) -> dict[str, Any]:
-    """Return description mapping (empty dict for LinkML/Pydantic schemas)."""
+    """Return description mapping (empty dict for LinkML/Pydantic schemas).
+
+    Deprecated backward-compatibility stub; LinkML / Pydantic schemas provide descriptions directly.
+    """
     return {"classes": {}, "fields": {}, "enums": {}}
 
 

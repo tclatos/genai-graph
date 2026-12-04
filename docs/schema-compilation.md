@@ -202,12 +202,10 @@ from genai_graph.kg.schema import ResolvedSchema
 # Basic (descriptions from GraphNode.description)
 resolved = ResolvedSchema.from_graph_schema(schema)
 
-# With BAML descriptions injected (from your project's baml client)
-from ekg_atos.baml_client.inlinedbaml import file_map
-from genai_graph.kg.schema._helpers import _parse_baml_descriptions
-
-descriptions = _parse_baml_descriptions(file_map)
-resolved = ResolvedSchema.from_graph_schema(schema, descriptions=descriptions)
+# With LinkML descriptions injected (from your LinkMLContract)
+contract = LinkMLContract("path/to/schema.yaml")
+schema.documentation = contract.get_schema_documentation()
+resolved = ResolvedSchema.from_graph_schema(schema)
 ```
 
 The `descriptions` dict has the shape `{"classes": {...}, "fields": {...}, "enums": {...}}`.

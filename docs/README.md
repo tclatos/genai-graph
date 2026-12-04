@@ -53,7 +53,7 @@ Automate multi-step ETL pipelines combining OCR, LLM extraction, and graph loadi
 |---|---|---|
 | [workflows.md](workflows.md) | **KG Workflows & CLI Reference** | Composable YAML workflows, profile overrides, `cli kg`, `cli docgraph` commands |
 | [prefect_dag_pipeline.md](prefect_dag_pipeline.md) | **Prefect DAG Pipeline** | Prefect flow integration, task dependencies, concurrency |
-| [baml_extraction_guide.md](baml_extraction_guide.md) | **BAML Extraction** | High-throughput structured LLM extraction into graph entities |
+| [design/08_linkml_metamodels_and_kg_factory.md](design/08_linkml_metamodels_and_kg_factory.md) | **LinkML Extraction** | Type-safe structured LLM extraction into graph entities with LinkML |
 | [cache_management.md](cache_management.md) | **Cache Management** | Fingerprint invalidation, intermediate parquet reuse |
 
 ---

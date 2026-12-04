@@ -653,37 +653,6 @@ wheels = [
 ]
 
 [[package]]
-name = "baml-lib"
-version = "0.42.0"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/ae/451140430048da9a50a2619ee187778898c3e1c0c39cb2a5f82c14f92ea1/baml_lib-0.42.0-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:8724aa65f0b782221cff483f4a85d8c4b7d662f67f296e1b83f440cfee90c327", size = 2113621, upload-time = "2025-01-21T15:42:49.965Z" },
-    { url = "https://files.pythonhosted.org/packages/d2/0c/704119446762b47d27abd927459704bed2855cc1fc85ed188c38db72e144/baml_lib-0.42.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:feddb8c3f9d43b42b568d1bd6d8d4285cc6e369816b16eb0f1e6a5d161628561", size = 1943409, upload-time = "2025-01-21T15:42:11.557Z" },
-    { url = "https://files.pythonhosted.org/packages/a8/94/d3efc0f8d1270072a9e2ea810e231f9ed0901c5578eec1d82861b1c38bb0/baml_lib-0.42.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:2d8cbf56d3f720caaf0b1132e972562d0bdaf4d533347621ffc4ada530c925bc", size = 2207359, upload-time = "2025-01-21T15:43:13.075Z" },
-    { url = "https://files.pythonhosted.org/packages/71/7d/e359e6fb535ee68673cce522dd4039c5e6f07720c420da72024d27ac5336/baml_lib-0.42.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:43cc17dbc927780b4ed4bd9521d6addb9b5b3761391593a359d2225e2a6ab6f2", size = 2052697, upload-time = "2025-01-21T15:42:25.963Z" },
-    { url = "https://files.pythonhosted.org/packages/a3/2c/59e91c9a885bc16277b9822656be8c153e7a8c76ed1a803990a784c45cc2/baml_lib-0.42.0-cp312-cp312-win_amd64.whl", hash = "sha256:0eebd9707d923f7b392ebb37e424abafc4a3872598de991958c9ccafe9897685", size = 2010876, upload-time = "2025-01-21T15:43:01.806Z" },
-    { url = "https://files.pythonhosted.org/packages/2c/85/2b760411b6bfa87c02bf40e37d27c4ef87e6abc7a2a771ae2783f45f7568/baml_lib-0.42.0-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:3a66cb2f4c113dd5294d38487eb44c47fc85eea016edfca5e8cc7cbf8890fe25", size = 2113126, upload-time = "2025-01-21T15:42:53.276Z" },
-    { url = "https://files.pythonhosted.org/packages/26/ae/1e3ff6fa551595f4cae374202d13121af45eaaa595f23387d77a70cb10ad/baml_lib-0.42.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:2388e3916b691a8078b2e79cb3b9ce85adf44becef33c6c3ae9455452075ad80", size = 1942705, upload-time = "2025-01-21T15:42:15.239Z" },
-    { url = "https://files.pythonhosted.org/packages/d4/af/4c4e8980d7a35ce84149f13c2577fb2dc1aeed028e1a4834213f7c5d84e7/baml_lib-0.42.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:9c0186cb2ff00ff310605f864272faec2ed3ee027be94f8bc85b6049ada9c004", size = 2206745, upload-time = "2025-01-21T15:43:14.978Z" },
-    { url = "https://files.pythonhosted.org/packages/59/8b/5261666c7af2b3c2993fa360af11d476bca400d2a89b7281b1319ba6c173/baml_lib-0.42.0-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:3434a714cf1a4acef7d1494360ab665578ac98f53800e1734906c5f2f4ec8dc6", size = 2052499, upload-time = "2025-01-21T15:42:28.343Z" },
-]
-
-[[package]]
-name = "baml-py"
-version = "0.223.0"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/07/d7/1842274b48fe12ff383927283cc8cd6ce6b5d6bd6d60c4b9946b96ef13bc/baml_py-0.223.0-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:8f5282318333e94a0e9483c1c14179ff4f3d5fc6ad33f8fa9b5b677014c39c90", size = 21813824, upload-time = "2026-06-23T23:59:53.951Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/89/499374c4fe8ef278ab531aacf602ca56254b92319f83d748f0d695a19d65/baml_py-0.223.0-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:79704fe95cc26dfe41e27c3074357f85e2a5d04fd499aab1bcfb97f2242b240c", size = 20676660, upload-time = "2026-06-23T23:59:56.407Z" },
-    { url = "https://files.pythonhosted.org/packages/49/2c/568a27090155a86f8a8bb34ff20c1ce9f80de879b5ec7e74f4ed9381e30c/baml_py-0.223.0-cp38-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:f1eba3a83d4692e723a3d1442d26e5178d72fd77bc1ab165c7a41f225ba4b1ae", size = 24370225, upload-time = "2026-06-23T23:59:58.731Z" },
-    { url = "https://files.pythonhosted.org/packages/c2/2b/9a8857f3c42a8a55cca2a737a8a9a31de84a215f2a06b184c182b5ec1317/baml_py-0.223.0-cp38-abi3-manylinux_2_24_aarch64.whl", hash = "sha256:463dae411fe21de1f5ddccdf38ce55f008a5956d63fb5eb3dde0577fa285608f", size = 23736398, upload-time = "2026-06-24T00:00:01.118Z" },
-    { url = "https://files.pythonhosted.org/packages/80/2b/2c295c3ca91dfac072100262a918558e2293a50aad500089bf2bb0429c42/baml_py-0.223.0-cp38-abi3-musllinux_1_1_aarch64.whl", hash = "sha256:d8211e4f48d3e679776b54e05425db4ef8660c7448408489476465309daca916", size = 24126261, upload-time = "2026-06-24T00:00:03.883Z" },
-    { url = "https://files.pythonhosted.org/packages/81/1b/7ac664c05f9704f12fe4c4cb8fd001aa78b1c02f11463c56ba5acc029a4c/baml_py-0.223.0-cp38-abi3-musllinux_1_1_x86_64.whl", hash = "sha256:fac3abc52cdc62b6c4c881e4a58b1f06c4baec62cbf265ae31f7af614b95a86b", size = 24612237, upload-time = "2026-06-24T00:00:06.573Z" },
-    { url = "https://files.pythonhosted.org/packages/e4/c4/d790cebed2f38c6040c926473e41e8a04c79357da614e5603014862aa68b/baml_py-0.223.0-cp38-abi3-win_amd64.whl", hash = "sha256:15e7ffbca26b73441f350d42635c68e802df822923cb29822b17b9d36e58c442", size = 22012895, upload-time = "2026-06-24T00:00:09.236Z" },
-    { url = "https://files.pythonhosted.org/packages/93/b4/b7d8c36333b3d3b1cd26cb7e47cc01cfa5122957f75346f14ab05ff2a4e6/baml_py-0.223.0-cp38-abi3-win_arm64.whl", hash = "sha256:f2316454f2db47cc5dc231f9b5858e55db2415bc31097e4f3e40d2dcf6c9569d", size = 20366612, upload-time = "2026-06-24T00:00:12.314Z" },
-]
-
-[[package]]
 name = "bcrypt"
 version = "5.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2779,14 +2748,13 @@ name = "genai-graph"
 version = "0.1.2"
 source = { editable = "." }
 dependencies = [
-    { name = "baml-lib" },
-    { name = "baml-py" },
     { name = "beartype" },
     { name = "case-converter" },
     { name = "chonkie" },
     { name = "devtools" },
     { name = "fastapi", extra = ["standard"] },
     { name = "genai-tk" },
+    { name = "json-repair" },
     { name = "ladybug" },
     { name = "langchain-classic" },
     { name = "langchain-litellm" },
@@ -2868,8 +2836,6 @@ ui = [
 
 [package.metadata]
 requires-dist = [
-    { name = "baml-lib", specifier = ">=0.42.0" },
-    { name = "baml-py", specifier = "==0.223.0" },
     { name = "beartype", specifier = ">=0.21.0" },
     { name = "case-converter", specifier = ">=1.2.0" },
     { name = "chonkie", specifier = ">=1.5.2" },
@@ -2881,6 +2847,7 @@ requires-dist = [
     { name = "genai-tk", extras = ["aio-sandbox"], marker = "extra == 'aio-sandbox'" },
     { name = "genai-tk", extras = ["deerflow"], marker = "extra == 'deerflow'" },
     { name = "genai-tk", extras = ["linkml"], marker = "extra == 'linkml'" },
+    { name = "json-repair", specifier = ">=0.64.0" },
     { name = "ladybug", specifier = ">=0.16.1" },
     { name = "langchain-classic", specifier = ">=1.0.0" },
     { name = "langchain-litellm", specifier = ">=0.3.2" },

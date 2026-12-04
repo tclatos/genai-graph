@@ -8,8 +8,7 @@ See also **[Agents_Skills.md](Agents_Skills.md)** for step-by-step procedures
 ## Type Checking
 
 **Type checker: [ty](https://docs.astral.sh/ty/) (Astral).** Configuration lives in
-`pyproject.toml` under `[tool.ty]` (the generated `genai_graph/baml_client/` code is
-excluded); VS Code support comes from the `astral-sh.ty` extension (recommended in
+`pyproject.toml` under `[tool.ty]`; VS Code support comes from the `astral-sh.ty` extension (recommended in
 `.vscode/extensions.json`).
 
 - **Run `just ty` after every code change** (or `uv run ty check`) and fix reported
@@ -323,7 +322,7 @@ Current docs index:
 | `docs/primary_key_implementation.md` | Deterministic node hashing, MERGE mechanics, migration |
 | `docs/workflows.md` | Composable YAML workflows, profile overrides, CLI reference |
 | `docs/prefect_dag_pipeline.md` | Prefect DAG pipeline integration and concurrency |
-| `docs/baml_extraction_guide.md` | High-throughput structured LLM extraction into graph entities |
+| `docs/design/08_linkml_metamodels_and_kg_factory.md` | LinkML metamodels and structured LLM extraction into graph entities |
 | `docs/cache_management.md` | Fingerprint invalidation and intermediate parquet reuse |
 | `docs/benchmark_framework.md` | 6-Stage benchmark execution engine (`cli bench`) |
 | `docs/benchmarks_financebench_officeqa.md` | FinanceBench & OfficeQA Pro empirical evaluation |

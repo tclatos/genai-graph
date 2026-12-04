@@ -18,7 +18,7 @@ from genai_graph.kg.factories.document_factory import DocumentDirectoryFactory
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphBundle, DocumentGraphFactory
 from genai_graph.kg.factories.document_mixin import DocumentMixin
 from genai_graph.kg.factories.json_factory import JsonFileBackedFactory
-from genai_graph.kg.factories.markdown_baml_factory import MarkdownBamlFactory
+from genai_graph.kg.factories.markdown_baml_factory import MarkdownBamlFactory, MarkdownExtractionFactory
 from genai_graph.kg.factories.neo4j_factory import (
     Neo4jFactory,
     Neo4jImportFactory,
@@ -64,6 +64,7 @@ __all__ = [
     "LinkMLIngestResult",
     "LinkMLSchemaCompiler",
     "MarkdownBamlFactory",
+    "MarkdownExtractionFactory",
     "Neo4jFactory",
     "Neo4jImportFactory",
     "Neo4jNodeMapping",

@@ -417,7 +417,7 @@ def _render_tabbed_view(
                     "Summary": s.get("summary") or s.get("description") or "",
                 }
             )
-        st.dataframe(toc_rows, use_container_width=True, hide_index=True)
+        st.dataframe(toc_rows, width="stretch", hide_index=True)
 
     with tab_raw:
         st.subheader("Reconstruct Full Document Markdown")

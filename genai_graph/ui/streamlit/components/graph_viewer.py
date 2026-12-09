@@ -194,7 +194,7 @@ def render_graph_visualization(
         st.divider()
 
         # Render Button
-        render_clicked = st.button("🎨 Render Visualization", type="primary", use_container_width=True)
+        render_clicked = st.button("🎨 Render Visualization", type="primary", width="stretch")
 
     # ── Execution ────────────────────────────────────────────────────────────
     should_render = render_clicked or sss[html_key] is None

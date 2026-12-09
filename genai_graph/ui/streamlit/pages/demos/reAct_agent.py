@@ -523,7 +523,7 @@ async def main() -> None:
         with st.popover(
             type="secondary",
             label=f"📊 Traces ({total_events})",
-            # use_container_width=True,
+            # width="stretch",
             # width="800",
         ):
             show_execution_traces()

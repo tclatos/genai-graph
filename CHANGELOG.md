@@ -7,6 +7,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — [Semantic V
 
 ### Added
 
+- **Evidence engine (`genai_graph.evidence`)**: a generic, domain-agnostic engine for
+  evidence-complete corpus analysis. It provides:
+  - corpus loading with document roles, dates and de-duplication;
+  - row and paragraph records;
+  - `RecordIndex` hybrid search (BM25 + embeddings, reciprocal-rank fusion);
+  - LinkML fact profiles: a generic profile plus domain overlays;
+  - batched, cached fact extraction with verbatim-quote validation (cell fragments and
+    paragraphs spanning two records are accepted) and a status for every record;
+  - evidence packs with character budgets and listed overflow.
+
+  See [docs/evidence.md](docs/evidence.md).
 - **LinkML Diamond Architecture — Epistemic Mixin, Pluggable Stage-4 Reconcilers & `linkml-map` Stage-2a (`genai_graph.kg`)**:
   - Added reusable epistemic provenance & resolution LinkML mixin [genai_graph/kg/schema/epistemic.yaml](genai_graph/kg/schema/epistemic.yaml) (`epistemic_schema_path()`) defining `SourceArtifact`, `UnresolvedObservation`, `ResolvedAs`, `CandidateResolution`, `GroundedConcept`, and `CandidateConcept` (`ontology_layer: epistemic`).
   - Added [genai_graph/kg/reconcile/](genai_graph/kg/reconcile/) with the `@runtime_checkable` `Reconciler` protocol, discriminated `ReconcilerConfig` union, `RegistryReconciler` (case/accent/punctuation-normalized matching across scalar and multivalued `STRING[]` fields, optional `observation_where` / `registry_where` Cypher filters, `NaN`-safe pandas cell handling, and `RESOLVED_AS` / `CANDIDATE_RESOLUTION` edge materialization), and `ConceptGrounder` (3-tier grounding over reference LinkML taxonomies: `ALIAS_EXACT` → vector cosine top-$K$ → `rapidfuzz` lexical fallback, automatic full-URI-to-CURIE compaction, `GroundedConcept` + `CANDIDATE_CONCEPT` edges, and `top_candidates()` for dynamic `Literal[...]` narrowing).

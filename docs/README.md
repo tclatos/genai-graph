@@ -28,6 +28,7 @@ Learn how to define, compile, ingest, and query graph schemas using Pydantic v2 
 | [graph-authoring-patterns.md](graph-authoring-patterns.md) | **Authoring Patterns** | JSON files, tabular databases, Neo4j imports, cross-factory unification |
 | [schema-compilation.md](schema-compilation.md) | **Schema Compiler Deep-Dive** | Field-path deduction, primary key inference, metadata exclusions |
 | [graph_construction.md](graph_construction.md) | **Construction Pipeline** | Multi-source merging, canonical types, batch parquet imports |
+| [evidence.md](evidence.md) | **Evidence Engine** | Row/paragraph records, hybrid BM25 + embeddings (RRF), LinkML fact profiles, quote-validated extraction, record statuses |
 | [primary_key_implementation.md](primary_key_implementation.md) | **Deduplication & Primary Keys** | Deterministic node hashing, MERGE mechanics, migration |
 
 ---

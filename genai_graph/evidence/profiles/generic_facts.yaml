@@ -1,0 +1,83 @@
+id: https://github.com/tclatos/genai-graph/evidence/generic_facts
+name: generic_facts
+title: Generic document facts — extraction profile
+description: >-
+  Domain-neutral attribute vocabulary for corpus-fact extraction. Use it alone
+  for any document corpus (contracts, policies, specifications, reports), or
+  combine it with a domain overlay that adds more specific attributes.
+imports:
+  - linkml:types
+prefixes:
+  gfacts: https://github.com/tclatos/genai-graph/evidence/generic_facts/
+  linkml: https://w3id.org/linkml/
+default_prefix: gfacts
+default_range: string
+
+annotations:
+  fact_profile_attribute_enum: GenericFactAttribute
+  extraction_guidance: >-
+    Extract atomic, self-contained facts that a reader would need to answer
+    questions about the corpus without re-reading it: quantities, dates,
+    obligations, responsibilities, locations and scope boundaries. Skip
+    boilerplate (tables of contents, signatures, legal definitions without
+    numbers). Keep units and periods with values. When a record is a question
+    and answer, the fact comes from the answer.
+
+enums:
+  GenericFactAttribute:
+    description: Generic attributes of a statement in a document.
+    permissible_values:
+      quantity:
+        description: A count, volume, size or amount of something (with its unit and period).
+        annotations:
+          examples: "About 1,200 laptops; 900 tickets per month"
+      price_or_cost:
+        description: A price, cost, budget, fee or financial value.
+        annotations:
+          examples: "Maximum contract value £150m"
+      date_or_deadline:
+        description: A date, deadline or milestone.
+        annotations:
+          examples: "Offers due 15 June 2024"
+      duration:
+        description: A duration or term (contract length, notice period, transition time).
+        annotations:
+          examples: "Initial term of 3 years with two 1-year options"
+      obligation:
+        description: Something a party must or should do (requirement, commitment).
+        annotations:
+          examples: "The supplier must provide monthly reports"
+      constraint:
+        description: A restriction or prohibition (location, data, technology, legal).
+        annotations:
+          examples: "Data must not leave the EEA"
+      responsibility:
+        description: Who owns, operates, provides or pays for something.
+        annotations:
+          examples: "The customer provides the licences"
+      location:
+        description: A place, country or site where something happens or must happen.
+        annotations:
+          examples: "Support delivered from Germany"
+      scope_inclusion:
+        description: Something explicitly in scope.
+        annotations:
+          examples: "Printer support is included"
+      scope_exclusion:
+        description: Something explicitly out of scope.
+        annotations:
+          examples: "Physical relocations are excluded"
+      technology:
+        description: A named product, platform or technology in use or required.
+        annotations:
+          examples: "ServiceNow is the ITSM tool"
+      service_level:
+        description: A service level, availability, response time or coverage window.
+        annotations:
+          examples: "24x7 support; 99.9% availability"
+      language:
+        description: A language requirement.
+        annotations:
+          examples: "Service in German and English"
+      other_fact:
+        description: Any other decision-relevant fact not covered above.

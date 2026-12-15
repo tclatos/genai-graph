@@ -26,6 +26,42 @@ from genai_graph.kg.schema import GraphNode, GraphRelation, GraphSchema, Resolve
 
 
 class TestMultiEndpointRelDDL:
+    def test_incremental_disjoint_factories_preserve_shared_relationships(self) -> None:
+        class NodeA(BaseModel):
+            id: str
+
+        class NodeB(BaseModel):
+            id: str
+
+        class NodeC(BaseModel):
+            id: str
+
+        class NodeD(BaseModel):
+            id: str
+
+        a = GraphNode(node_class=NodeA, name_from="id", key_from="id")
+        b = GraphNode(node_class=NodeB, name_from="id", key_from="id")
+        c = GraphNode(node_class=NodeC, name_from="id", key_from="id")
+        d = GraphNode(node_class=NodeD, name_from="id", key_from="id")
+        backend = create_in_memory_backend()
+        create_schema(backend, [a, b], [GraphRelation(from_node=a, to_node=b, name="LINK", properties={"quote": str})])
+        backend.execute("CREATE (:NodeA {id:'a'}), (:NodeB {id:'b'})")
+        backend.execute("MATCH (a:NodeA),(b:NodeB) CREATE (a)-[:LINK {quote:'source'}]->(b)")
+
+        create_schema(backend, [c, b], [GraphRelation(from_node=c, to_node=b, name="LINK")])
+        create_schema(
+            backend,
+            [c, d, b],
+            [
+                GraphRelation(from_node=c, to_node=b, name="LINK"),
+                GraphRelation(from_node=d, to_node=b, name="LINK"),
+            ],
+        )
+        rows = backend.execute_get_as_df("MATCH (:NodeA)-[r:LINK]->(:NodeB) RETURN r.quote AS quote", union=False)
+        assert rows.iloc[0]["quote"] == "source"
+        pairs = backend.execute_get_as_df("CALL show_connection('LINK') RETURN *", union=False)
+        assert len(pairs) == 3
+
     def test_multi_endpoint_rel_table_supports_both_pairs_with_properties(self) -> None:
         class MarkdownSection(BaseModel):
             section_id: str

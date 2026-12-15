@@ -8,24 +8,22 @@ domain rules (who speaks in a Q&A, how to keep units...).
 
 The generic fact structure (statement, subject, value, unit, modality, speaker,
 verbatim quote) is fixed in code; profiles only vary the attribute vocabulary.
-This keeps a domain overlay small and reviewable, and lets the batch model use a
-``Literal`` of attribute names so structured output cannot invent attributes.
+This keeps a domain overlay small and reviewable. Extracted attributes are
+validated against the profile before facts are persisted.
 
 Example:
     ```python
     profile = FactProfile.from_linkml(Path("generic_facts.yaml"), Path("rfq_pricing_facts.yaml"))
-    batch_model = profile.batch_model()
     ```
 """
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
-from typing import Literal
 
-import yaml
-from pydantic import BaseModel, Field, create_model
+from genai_tk.extra.structured.linkml_contract import LinkMLContract, get_annotation_value
+from genai_tk.utils.hashing import buffer_digest
+from pydantic import BaseModel, Field
 
 GENERIC_PROFILE_PATH = Path(__file__).parent / "profiles" / "generic_facts.yaml"
 
@@ -44,6 +42,7 @@ class FactProfile(BaseModel):
     name: str
     guidance: str = ""
     attributes: dict[str, AttributeSpec] = Field(default_factory=dict)
+    schema_fingerprint: str = ""
 
     @classmethod
     def from_linkml(cls, *paths: Path) -> FactProfile:
@@ -51,31 +50,46 @@ class FactProfile(BaseModel):
         names: list[str] = []
         guidance: list[str] = []
         attributes: dict[str, AttributeSpec] = {}
+        closures: list[str] = []
         for path in paths:
-            schema = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-            annotations = _annotations(schema)
-            enum_name = annotations.get("fact_profile_attribute_enum")
+            contract = LinkMLContract(path)
+            schema = contract.schemaview.schema
+            if schema is None:
+                raise ValueError(f"{path}: missing LinkML schema")
+            schema_annotations = schema.annotations
+            enum_name = get_annotation_value(schema_annotations, "fact_profile_attribute_enum")
             if not enum_name:
                 raise ValueError(f"{path}: missing 'fact_profile_attribute_enum' schema annotation")
-            enum = (schema.get("enums") or {}).get(enum_name)
+            enum = contract.schemaview.get_enum(str(enum_name))
             if not enum:
                 raise ValueError(f"{path}: enum '{enum_name}' not found")
-            for value, spec in (enum.get("permissible_values") or {}).items():
-                spec = spec or {}
+            values = enum.permissible_values or {}
+            if not isinstance(values, dict):
+                raise ValueError(f"{path}: enum '{enum_name}' has invalid permissible values")
+            for value, spec in values.items():
+                description = spec.get("description", "") if isinstance(spec, dict) else spec.description
+                value_annotations = spec.get("annotations", {}) if isinstance(spec, dict) else spec.annotations
                 attributes[str(value)] = AttributeSpec(
                     name=str(value),
-                    description=str(spec.get("description", "")),
-                    examples=str(_annotations(spec).get("examples", "")),
+                    description=str(description or ""),
+                    examples=str(get_annotation_value(value_annotations, "examples") or ""),
                 )
-            names.append(str(schema.get("name", path.stem)))
-            if annotations.get("extraction_guidance"):
-                guidance.append(str(annotations["extraction_guidance"]).strip())
-        return cls(name="+".join(names), guidance="\n\n".join(guidance), attributes=attributes)
+            names.append(str(schema.name or path.stem))
+            profile_guidance = get_annotation_value(schema_annotations, "extraction_guidance")
+            if profile_guidance:
+                guidance.append(str(profile_guidance).strip())
+            closures.append(contract.closure_hash)
+        return cls(
+            name="+".join(names),
+            guidance="\n\n".join(guidance),
+            attributes=attributes,
+            schema_fingerprint=buffer_digest("|".join(closures).encode()),
+        )
 
     @property
     def fingerprint(self) -> str:
         """Stable hash of the profile, used in extraction cache keys."""
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()[:12]
+        return buffer_digest(self.model_dump_json().encode())
 
     def describe(self) -> str:
         """Render the attribute list for a prompt."""
@@ -86,32 +100,3 @@ class FactProfile(BaseModel):
                 line += f" (e.g. {spec.examples})"
             lines.append(line)
         return "\n".join(lines)
-
-    def batch_model(self) -> type[BaseModel]:
-        """Build the structured-output model: a list of facts whose attribute is restricted to this profile."""
-        attribute_type = Literal[tuple(self.attributes)]  # ty: ignore[invalid-type-form]
-        fact_model = create_model(
-            "ProposedFact",
-            record_id=(str, Field(description="ID of the record the fact comes from, e.g. doc#0012")),
-            attribute=(attribute_type, Field(description="Attribute from the profile list")),
-            subject=(str, Field(default="", description="What the fact is about (service, site, item)")),
-            value=(str, Field(description="The value, as short as possible (number, name, yes/no...)")),
-            unit=(str, Field(default="", description="Unit and period, e.g. 'tickets/month', 'users', 'years'")),
-            modality=(
-                Literal["must", "should", "info", "assumption"],
-                Field(default="info", description="must/should for requirements, info for facts"),
-            ),
-            speaker=(
-                Literal["customer", "supplier", "internal", "unknown"],
-                Field(default="unknown", description="Who states it"),
-            ),
-            statement=(str, Field(description="One self-contained sentence stating the fact")),
-            quote=(str, Field(description="Exact verbatim span copied from the record text that supports the fact")),
-        )
-        return create_model("ProposedFactBatch", facts=(list[fact_model], Field(default_factory=list)))  # ty: ignore[invalid-type-form]
-
-
-def _annotations(node: dict) -> dict[str, object]:
-    """Return LinkML annotations as a flat dict (supports both ``k: v`` and ``k: {value: v}``)."""
-    raw = node.get("annotations") or {}
-    return {k: (v.get("value") if isinstance(v, dict) else v) for k, v in raw.items()}

@@ -7,15 +7,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — [Semantic V
 
 ### Added
 
+- **Graph-backed evidence source units:** ingested sections now have chunks even
+  without embeddings. Existing graph sections can be backfilled with record-aware,
+  source-spanned chunks and searched with native BM25 and optional model-checked
+  HNSW/RRF. Folder scopes and document ACLs apply to snapshots and search. Validated
+  facts, per-chunk statuses and fingerprinted extraction runs are persisted in
+  the graph and reused when compatible. Legacy chunk schemas migrate on access.
+- Graph evidence snapshots apply canonical defaults to null or missing defaulted
+  properties on legacy Document rows while retaining required-field validation.
+- Extraction run fingerprints include resolved model options, including inline
+  reasoning and provider-routing settings, so option changes invalidate old runs.
+- Shared relationship schema upgrades add missing endpoint pairs in place rather
+  than dropping other factories' citation edges. Evidence loading validates stored
+  source spans even if old upgrades removed edges; `repair_citations` restores them
+  without re-extraction.
+- Native evidence search uses a configurable fixed per-ranking candidate pool
+  (default 50), so requesting more output rows does not alter the top results.
+- Distinct converter variants are no longer discarded solely because their filenames share a stem.
+- Decision-navigation context files now resolve package resource paths even when the tool factory is called directly.
 - **Evidence engine (`genai_graph.evidence`)**: a generic, domain-agnostic engine for
-  evidence-complete corpus analysis. It provides:
-  - corpus loading with document roles, dates and de-duplication;
-  - row and paragraph records;
-  - `RecordIndex` hybrid search (BM25 + embeddings, reciprocal-rank fusion);
-  - LinkML fact profiles: a generic profile plus domain overlays;
-  - batched, cached fact extraction with verbatim-quote validation (cell fragments and
-    paragraphs spanning two records are accepted) and a status for every record;
-  - evidence packs with character budgets and listed overflow.
+  evidence-complete corpus analysis, with LinkML fact profiles, graph-native
+  quoted extraction and retrieval, and evidence packs with listed overflow.
+  The root `FactExtractor`, `ExtractedFact`, and `CorpusEvidence` now use graph
+  sources; the obsolete parallel filesystem corpus and index have been removed.
 
   See [docs/evidence.md](docs/evidence.md).
 - **LinkML Diamond Architecture — Epistemic Mixin, Pluggable Stage-4 Reconcilers & `linkml-map` Stage-2a (`genai_graph.kg`)**:

@@ -19,7 +19,7 @@ contextualized string rather than a single field value.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from genai_tk.extra.nlp import (
     get_dominant_language,
@@ -53,6 +53,10 @@ class RetrievalConfig(BaseModel):
         default=1500,
         description="Target chunk size; sections longer than this are split into ~this many tokens",
     )
+    chunk_policy: Literal["default", "record"] = Field(
+        default="default", description="Use record-aware row and paragraph source units when set to record"
+    )
+    record_max_chars: int = Field(default=2500, ge=100, description="Maximum characters in a record source span")
     fts: bool = Field(
         default=True,
         description="Create a native FTS/BM25 index over MarkdownSection(title, text, description)",
@@ -242,28 +246,27 @@ def prepare_chunk_inputs(
 
 
 def attach_chunk_embeddings(
-    items: list[tuple[str, str, str, int, str, int, str]], embeddings: list[list[float]]
+    items: list[tuple[str, str, str, int, str, int, str]], embeddings: list[list[float]] | None = None
 ) -> list[tuple[str, dict[str, Any]]]:
-    """Pair prepared chunk inputs with their computed embeddings as chunk dicts."""
+    """Build chunk dicts, optionally attaching computed embeddings."""
     results: list[tuple[str, dict[str, Any]]] = []
-    for (section_id, content_hash, chunk_id, idx, chunk_text, token_count, _), embedding in zip(
-        items, embeddings, strict=True
+    vectors: list[list[float] | None] = list(embeddings) if embeddings is not None else [None] * len(items)
+    for (section_id, content_hash, chunk_id, idx, chunk_text, token_count, context), embedding in zip(
+        items, vectors, strict=True
     ):
-        results.append(
-            (
-                section_id,
-                {
-                    "chunk_id": chunk_id,
-                    "section_id": section_id,
-                    "content_hash": content_hash,
-                    "chunk_index": idx,
-                    "chunk_text": chunk_text,
-                    "token_count": token_count,
-                    "chunk_embedding": embedding,
-                    "name": chunk_id,
-                },
-            )
-        )
+        data: dict[str, Any] = {
+            "chunk_id": chunk_id,
+            "section_id": section_id,
+            "content_hash": content_hash,
+            "chunk_index": idx,
+            "chunk_text": chunk_text,
+            "token_count": token_count,
+            "contextual_text": context,
+            "name": chunk_id,
+        }
+        if embedding is not None:
+            data["chunk_embedding"] = embedding
+        results.append((section_id, data))
     return results
 
 

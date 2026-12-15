@@ -49,7 +49,8 @@ flowchart LR
   one parent's list, so probabilities remain comparable.
 - Domain routing knowledge (e.g. Treasury acronyms, revision-selection rules) is injected verbatim
   into `state` via `domain_context`/`domain_context_file` — navigation knowledge reaches the
-  decision model; formulas/citations stay on the synthesis side.
+  decision model; formulas/citations stay on the synthesis side. Context files support
+  toolkit config paths, including `package:<package>/<path>` resources.
 - `answerable_gate` appends a corpus-level answerability `Noul` to the L1 request (MMLongBench
   unanswerable probes); below threshold, navigation short-circuits with `unanswerable: true`.
 - Telemetry: every call's scores and usage accumulate into `NavigationTrace`

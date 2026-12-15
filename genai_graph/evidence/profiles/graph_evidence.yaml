@@ -1,0 +1,123 @@
+id: https://github.com/tclatos/genai-graph/evidence/graph_evidence
+name: graph_evidence
+imports:
+  - linkml:types
+prefixes:
+  ev: https://github.com/tclatos/genai-graph/evidence/
+  linkml: https://w3id.org/linkml/
+default_prefix: ev
+default_range: string
+
+classes:
+  ProposedFact:
+    description: A proposed source fact awaiting quote and vocabulary validation.
+    attributes:
+      chunk_id:
+        required: true
+      attribute:
+        required: true
+      subject:
+      value:
+        required: true
+      unit:
+      statement:
+        required: true
+      quote:
+        required: true
+      modality:
+      speaker:
+
+  ProposedFactBatch:
+    description: Structured extraction result.
+    attributes:
+      facts:
+        range: ProposedFact
+        multivalued: true
+        inlined_as_list: true
+
+  ProcessedChunk:
+    annotations:
+      kg_role: edge
+      kg_relation: PROCESSED
+      kg_from_parent: true
+      kg_to_slot: chunk_id
+      kg_target: SectionChunk
+      kg_prop_map: "{status: status, reason: reason}"
+    attributes:
+      chunk_id:
+        required: true
+      status:
+        required: true
+      reason:
+
+  ExtractionRun:
+    annotations:
+      kg_role: node
+    attributes:
+      run_id:
+        identifier: true
+      content_hash:
+      profile_key:
+      llm:
+      fingerprint:
+      profile_fingerprint:
+      model_fingerprint:
+      prompt_fingerprint:
+      schema_fingerprint:
+      chunker_fingerprint:
+      metadata_fingerprint:
+      state:
+      current:
+        range: boolean
+      rejected_json:
+      stats_json:
+      processed:
+        range: ProcessedChunk
+        multivalued: true
+        inlined_as_list: true
+
+  ExtractedFact:
+    annotations:
+      kg_role: node
+    attributes:
+      fact_id:
+        identifier: true
+      chunk_id:
+        annotations:
+          kg_relation: EVIDENCED_BY
+          kg_target: SectionChunk
+      section_id:
+        annotations:
+          kg_relation: EVIDENCED_BY
+          kg_target: MarkdownSection
+      content_hash:
+      run_id:
+        annotations:
+          kg_relation: PRODUCED
+          kg_relation_direction: in
+          kg_target: ExtractionRun
+      profile_key:
+      attribute:
+      subject:
+      value:
+      unit:
+      statement:
+      quote:
+      quote_start:
+        range: integer
+      quote_end:
+        range: integer
+      modality:
+      speaker:
+
+  EvidenceProjection:
+    tree_root: true
+    attributes:
+      runs:
+        range: ExtractionRun
+        multivalued: true
+        inlined_as_list: true
+      facts:
+        range: ExtractedFact
+        multivalued: true
+        inlined_as_list: true

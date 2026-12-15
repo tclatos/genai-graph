@@ -380,91 +380,15 @@ def _ensure_multi_endpoint_rel_table(
     backend: KgBackend,
     rel_name: str,
     pairs: list[tuple[str, str]],
-    prop_decls: list[str],
-    nodes_by_label: dict[str, GraphNode],
-    create_rel_sql: str,
 ) -> None:
-    """Upgrade a pre-existing single-pair rel table in an incremental DB if needed."""
-    if len(pairs) <= 1:
-        return
-
-    missing_pair = False
-    # Raw Ladybug connection when the backend exposes one, else the backend itself
-    # (both expose ``execute``).
-    raw_conn = backend.conn if hasattr(backend, "conn") else backend
+    """Add missing endpoint pairs without replacing an existing shared relation."""
+    existing_pairs = {
+        (str(row[0]), str(row[1])) for row in backend.execute(f"CALL show_connection('{rel_name}') RETURN *")
+    }
     for ft, tt in pairs:
-        try:
-            raw_conn.execute(f"MATCH (a:{ft}), (b:{tt}) WHERE false CREATE (a)-[:{rel_name}]->(b)")
-        except Exception as exc:
-            if "Binder exception" in str(exc):
-                missing_pair = True
-                break
-
-    if not missing_pair:
-        return
-
-    logger.info(f"Upgrading existing relationship table {rel_name} to multi-endpoint pairs: {pairs}")
-    saved_edges: list[tuple[str, str, str, str, dict[str, Any]]] = []
-    prop_names = [d.split(" ", 1)[0] for d in prop_decls]
-    existing_cols: set[str] = set()
-    with contextlib.suppress(Exception):
-        existing_cols = {str(row[1]) for row in backend.execute(f"CALL table_info('{rel_name}') RETURN *")}
-
-    for ft, tt in pairs:
-        f_node = nodes_by_label.get(ft)
-        t_node = nodes_by_label.get(tt)
-        f_pk = (
-            "id"
-            if f_node is None or f_node.key_from == "AUTO_ID" or callable(f_node.key_from)
-            else str(f_node.key_from)
-        )
-        t_pk = (
-            "id"
-            if t_node is None or t_node.key_from == "AUTO_ID" or callable(t_node.key_from)
-            else str(t_node.key_from)
-        )
-        ret_parts = [f"a.{f_pk} AS _src_id", f"b.{t_pk} AS _dst_id"]
-        active_props = [p for p in prop_names if p in existing_cols]
-        for p in active_props:
-            ret_parts.append(f"r.{p} AS {p}")
-        try:
-            df = backend.execute_get_as_df(
-                f"MATCH (a:{ft})-[r:{rel_name}]->(b:{tt}) RETURN {', '.join(ret_parts)}",
-                union=False,
-            )
-            if df is not None and not df.empty:
-                for _, r in df.iterrows():
-                    p_dict = {p: r[p] for p in active_props if r.get(p) is not None}
-                    saved_edges.append((ft, str(r["_src_id"]), tt, str(r["_dst_id"]), p_dict))
-        except Exception:
-            continue
-
-    backend.execute(f"DROP TABLE {rel_name}")
-    backend.execute(create_rel_sql)
-
-    for ft, src_id, tt, dst_id, p_dict in saved_edges:
-        f_node = nodes_by_label.get(ft)
-        t_node = nodes_by_label.get(tt)
-        f_pk = (
-            "id"
-            if f_node is None or f_node.key_from == "AUTO_ID" or callable(f_node.key_from)
-            else str(f_node.key_from)
-        )
-        t_pk = (
-            "id"
-            if t_node is None or t_node.key_from == "AUTO_ID" or callable(t_node.key_from)
-            else str(t_node.key_from)
-        )
-        q = f"MATCH (a:{ft} {{{f_pk}: $src}}), (b:{tt} {{{t_pk}: $dst}}) MERGE (a)-[r:{rel_name}]->(b)"
-        params: dict[str, Any] = {"src": src_id, "dst": dst_id}
-        if p_dict:
-            set_clauses = []
-            for pk_name, pv in p_dict.items():
-                params[f"p_{pk_name}"] = pv
-                set_clauses.append(f"r.{pk_name} = $p_{pk_name}")
-            q += " SET " + ", ".join(set_clauses)
-        with contextlib.suppress(Exception):
-            raw_conn.execute(q, parameters=params)
+        if (ft, tt) not in existing_pairs:
+            backend.execute(f"ALTER TABLE {rel_name} ADD FROM {ft} TO {tt}")
+            logger.info("Schema evolution: added {} endpoint {} -> {}", rel_name, ft, tt)
 
 
 def create_schema(
@@ -486,7 +410,6 @@ def create_schema(
     from genai_graph.kg.ingest.arrow_utils import arrow_type_contains_struct, pydantic_annotation_to_arrow
 
     created_tables: set[str] = set()
-    nodes_by_label: dict[str, GraphNode] = {n.label: n for n in nodes}
     # For embedded configuration, we represent each embedded class as a
     # single MAP/STRUCT-typed column on the parent node.
     embedded_struct_fields_by_parent: dict[str, list[tuple[str, str]]] = {}
@@ -714,7 +637,7 @@ def create_schema(
 
         logger.debug(f"Creating relationship table: {create_rel_sql}")
         backend.execute(create_rel_sql)
-        _ensure_multi_endpoint_rel_table(backend, rel_name, pairs, prop_decls, nodes_by_label, create_rel_sql)
+        _ensure_multi_endpoint_rel_table(backend, rel_name, pairs)
         _add_missing_rel_columns(backend, rel_name, prop_decls)
 
 

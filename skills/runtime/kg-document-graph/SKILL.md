@@ -36,7 +36,7 @@ Folder ──CONTAINS──▶ Document ──HAS_SECTION──▶ MarkdownSecti
 | `Folder` | `folder_id` | A directory, `.zip` archive, or a single file's parent. |
 | `Document` | `content_hash` (xxHash of raw bytes) | Provenance anchor; carries `filename`, `relative_path`, `path`, `mime_type`, `markdown_hash`, `token_count`, `section_count`, plus `description` and `summary`. |
 | `MarkdownSection` | `section_id` = `{markdown_hash}::{sequence}` | One heading-delimited section (heading + body up to the next heading). Carries `description`, `summary`, and `keywords` (3–7 search terms). |
-| `SectionChunk` | `chunk_id` = `{section_id}::{chunk_index}` | Optional chunk node created when `retrieval.embeddings_id` is configured (~1500 tokens). |
+| `SectionChunk` | Derived from section and chunking policy | Created even without embeddings. Record-aware backfill adds exact source spans and separate contextual search text. |
 
 Sections form a flat table with `parent_section_id`; the hierarchy is materialized as
 `HAS_SUBSECTION` edges. A section's `text` is its own content only (non-overlapping), so
@@ -160,10 +160,22 @@ cli docgraph build ./docs --db ./data/kg/tree.db --force graph # re-ingest, reus
 uv run just test
 ```
 
+Record-aware graph backfill and native chunk retrieval are documented in
+[docs/evidence.md](../../../docs/evidence.md). Backfill reads stored section
+text, and folder/document scopes and ACLs restrict source reads. New builds can
+pass `chunk_policy="record"` and `record_max_chars=2500` to
+`build_document_graph` or `document_graph_flow`. `FactExtractor` from
+`genai_graph.evidence.graph_extract` stores validated facts and extraction runs
+in the graph; its synchronous `load` reads compatible results without invoking a
+model. Fact quotes are verbatim section spans, not contextual search text.
+Use `FactExtractor.repair_citations(backend, corpus)` to restore missing source
+edges on compatible, authorized facts after an old shared-relation schema upgrade.
+`search_chunks` uses `candidates=50` per native ranking independently of output
+`limit`, keeping evaluated top-k results consistent with production.
+
 ## Avoid
 
-- Do not add `Chunk` nodes or embeddings to the Document Graph — it is deliberately
-  vectorless; chunking RAG is a separate path.
+- Do not add a competing chunk hierarchy; use the existing `SectionChunk` nodes.
 - Do not key `Document`/`MarkdownSection` by anything but content hash — that breaks the
   MERGE-with-entity-factories guarantee.
 - Do not hand-roll navigation Cypher in agent code — reuse `document_graph_tools`.

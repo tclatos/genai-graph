@@ -136,10 +136,9 @@ def ingest_document_graph(
     re-parsed into new nodes — unless ``force=True``, which deletes and rebuilds
     them.
 
-    When *retrieval_config* is supplied, each built section is also chunked and
-    its ``SectionChunk`` rows carry HNSW-indexed ``chunk_embedding`` vectors, and
-    a native FTS/BM25 index is created over the section text (see
-    :mod:`genai_graph.kg.document_graph.retrieval`).
+    Sections are chunked even without retrieval configuration. When embeddings
+    are configured, chunks also carry HNSW-indexed vectors. Optional native
+    FTS/BM25 indexing covers the section text.
 
     Args:
         backend: Connected `KgBackend` (already `.connect()`ed).
@@ -284,6 +283,17 @@ def ingest_document_graph(
     # "<Lock object> is bound to a different event loop". CacheBackedEmbeddings'
     # async path (aembed_documents) plus a concurrency semaphore gives the same
     # overlap safely.
+    def _record_data(bundle: DocumentGraphBundle, max_chars: int) -> list[tuple[str, dict[str, Any]]]:
+        from genai_graph.kg.document_graph.chunker import record_chunks
+
+        entries: list[tuple[str, dict[str, Any]]] = []
+        for section in bundle.sections:
+            for chunk in record_chunks(section, max_chars=max_chars):
+                data = chunk.model_dump()
+                data["name"] = chunk.chunk_id
+                entries.append((section.section_id, data))
+        return entries
+
     chunk_lists: list[list[tuple[str, dict[str, Any]]]] = []
     if chunks_enabled and retrieval_config is not None and pending:
         assert embeddings_handler is not None  # guaranteed by chunks_enabled
@@ -293,6 +303,15 @@ def ingest_document_graph(
             semaphore = asyncio.Semaphore(embed_workers)
 
             async def _one_chunks(bundle: DocumentGraphBundle) -> list[tuple[str, dict[str, Any]]]:
+                if retrieval_config.chunk_policy == "record":
+                    entries = _record_data(bundle, retrieval_config.record_max_chars)
+                    if not entries:
+                        return []
+                    async with semaphore:
+                        vectors = await embedder.aembed_documents([data["contextual_text"] for _, data in entries])
+                    for (_, data), vector in zip(entries, vectors, strict=True):
+                        data["chunk_embedding"] = vector
+                    return entries
                 items = prepare_chunk_inputs(bundle.sections, chunk_size_tokens=retrieval_config.chunk_size_tokens)
                 if not items:
                     return []
@@ -308,6 +327,19 @@ def ingest_document_graph(
             chunk_lists = asyncio.run(_embed_all())
         except Exception as exc:
             raise RetrievalError(f"Parallel embedding failed for {len(pending)} documents: {exc}") from exc
+    elif pending:
+        if retrieval_config is not None and retrieval_config.chunk_policy == "record":
+            chunk_lists = [_record_data(bundle, retrieval_config.record_max_chars) for bundle, _, _ in pending]
+        else:
+            size = (
+                retrieval_config.chunk_size_tokens
+                if retrieval_config is not None
+                else RetrievalConfig().chunk_size_tokens
+            )
+            chunk_lists = [
+                attach_chunk_embeddings(prepare_chunk_inputs(bundle.sections, chunk_size_tokens=size))
+                for bundle, _, _ in pending
+            ]
 
     # --- Phase 4: accumulate section/chunk rows serially, then merge -------
     for doc_idx, (bundle, document, rebuild) in enumerate(pending, 1):
@@ -360,7 +392,7 @@ def ingest_document_graph(
         result.images_created += len(bundle.images)
 
         doc_chunks_count = 0
-        if chunks_enabled and retrieval_config is not None:
+        if chunk_lists:
             section_chunks = chunk_lists[doc_idx - 1]
             for section_id, cd in section_chunks:
                 nodes.add(_CHUNK_TYPE, cd)
@@ -396,7 +428,7 @@ def ingest_document_graph(
             stage_document_graph_to_parquet(
                 [b for b, _, _ in pending],
                 staging_dir,
-                chunk_lists=chunk_lists if chunks_enabled else None,
+                chunk_lists=chunk_lists or None,
                 source_files=keys,
             )
         except Exception as exc:
@@ -441,6 +473,11 @@ def ingest_document_graph(
 
 def _delete_document_sections(backend: KgBackend, content_hash: str) -> None:
     """Delete existing sections (and their chunks/images) for a document (used on force)."""
+    from genai_graph.kg.document_graph.retrieval import _table_columns
+
+    for evidence_type in ("ExtractedFact", "ExtractionRun"):
+        if _table_columns(backend, evidence_type):
+            backend.execute(f"MATCH (n:{evidence_type} {{content_hash: $h}}) DETACH DELETE n", {"h": content_hash})
     try:
         backend.execute(
             f"MATCH (s:{_SECTION_TYPE} {{content_hash: $h}})-[:{HAS_IMAGE.name}]->(i:{_IMAGE_TYPE}) DETACH DELETE i",
@@ -471,6 +508,15 @@ def drop_document_graph(backend: KgBackend, *, drop_documents: bool = False) -> 
         drop_documents: Also drop Folder/Document tables. Leave `False` when those
             are shared with other factories; set `True` for a complete reset.
     """
+    from genai_graph.kg.document_graph.retrieval import _table_columns
+
+    evidence_present = bool(_table_columns(backend, "ExtractionRun") or _table_columns(backend, "ExtractedFact"))
+    if evidence_present:
+        # Evidence relations can share their table with other node pairs. Clear
+        # their nodes without dropping those shared relationship tables.
+        for node_type in ("ExtractedFact", "ExtractionRun", _IMAGE_TYPE, _CHUNK_TYPE, _SECTION_TYPE):
+            if _table_columns(backend, node_type):
+                backend.execute(f"MATCH (n:{node_type}) DETACH DELETE n")
     for rel in (HAS_IMAGE.name, HAS_CHUNK.name, HAS_SUBSECTION.name, HAS_SECTION.name):
         backend.drop_table(rel)
     backend.drop_table(_IMAGE_TYPE)

@@ -93,8 +93,9 @@ def create_decision_navigation_tools(
     if config.domain_context is None:
         context_file = navigator_config.get("domain_context_file")
         if context_file:
-            config.domain_context = Path(str(context_file)).expanduser().read_text(encoding="utf-8")
-            logger.info("Loaded navigator domain context from {}", context_file)
+            resolved_context = resolve_config_path(str(context_file))
+            config.domain_context = Path(resolved_context).expanduser().read_text(encoding="utf-8")
+            logger.info("Loaded navigator domain context from {}", resolved_context)
 
     resolved_db = resolve_db_path(db_path, profile=profile)
     navigator = DecisionNavigator(config, db_path=resolved_db)

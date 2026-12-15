@@ -8,7 +8,7 @@ they can be referenced by dotted path from a genai-tk workflow YAML (`run:` /
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from prefect import flow
 
@@ -37,6 +37,8 @@ def document_graph_flow(
     embeddings_id: str | None = None,
     fts: bool = True,
     chunk_size_tokens: int = 1500,
+    chunk_policy: Literal["default", "record"] = "default",
+    record_max_chars: int = 2500,
     embed_workers: int | None = None,
     root_metadata: dict[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -76,6 +78,8 @@ def document_graph_flow(
         embeddings_id: Embeddings model for SectionChunk vectors (None disables).
         fts: Create the native BM25/FTS index over sections.
         chunk_size_tokens: Target chunk size for long sections.
+        chunk_policy: Select default or record-aware chunks.
+        record_max_chars: Maximum source characters per record chunk.
         embed_workers: Parallel workers for per-document chunk-embedding batches
             during ingest; defaults to *workers*.
         root_metadata: Metadata stored on the root Folder (e.g. ``source_folder_id``).
@@ -111,6 +115,8 @@ def document_graph_flow(
         embeddings_id=embeddings_id,
         fts=fts,
         chunk_size_tokens=chunk_size_tokens,
+        chunk_policy=chunk_policy,
+        record_max_chars=record_max_chars,
         embed_workers=embed_workers,
         root_metadata=root_metadata,
     )
@@ -142,6 +148,8 @@ def document_graph_build_step(
     outline_cache_dir: str | None = None,
     workers: int = 4,
     context_safety_ratio: float = 0.9,
+    chunk_policy: Literal["default", "record"] = "default",
+    record_max_chars: int = 2500,
 ) -> dict[str, Any]:
     """Workflow-engine wrapper around `document_graph_flow` (see its docstring)."""
     return document_graph_flow(
@@ -158,6 +166,8 @@ def document_graph_build_step(
         outline_cache_dir=outline_cache_dir,
         workers=workers,
         context_safety_ratio=context_safety_ratio,
+        chunk_policy=chunk_policy,
+        record_max_chars=record_max_chars,
     )
 
 

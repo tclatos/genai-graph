@@ -277,6 +277,9 @@ class LadybugBackend(KgBackend):
 
         self.db = ladybug.Database(connection_string, enable_multi_writes=enable_multi_writes, read_only=read_only)
         self.conn = ladybug.Connection(self.db)
+        self._loaded_extensions.clear()
+        self.__dict__.pop("_docgraph_col_cache", None)
+        self.__dict__.pop("_docgraph_rel_cache", None)
         # Ensure the vector and FTS extensions are loaded so tables with vector
         # or full-text search indexes can accept deletes/inserts without a
         # "extension is not loaded" binder error.
@@ -303,6 +306,9 @@ class LadybugBackend(KgBackend):
 
         self.db = database
         self.conn = ladybug.Connection(database, num_threads=num_threads)
+        self._loaded_extensions.clear()
+        self.__dict__.pop("_docgraph_col_cache", None)
+        self.__dict__.pop("_docgraph_rel_cache", None)
 
     def execute(self, query: str, parameters: dict[str, Any] | None = None) -> Any:
         """Execute a Cypher query on Ladybug."""

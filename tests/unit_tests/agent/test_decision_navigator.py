@@ -388,6 +388,21 @@ def test_tool_factory_kwargs_flow_into_config(monkeypatch: pytest.MonkeyPatch, t
     assert "get_document_toc" in names and "search_sections" in names  # fallback tools retained
 
 
+def test_tool_factory_resolves_package_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    class _FakeNavigator:
+        def __init__(self, config: DecisionNavigatorConfig, *, db_path: str | None = None) -> None:
+            captured["config"] = config
+
+    monkeypatch.setattr(decision_navigation, "DecisionNavigator", _FakeNavigator)
+    monkeypatch.setattr(decision_navigation, "resolve_db_path", lambda db_path, profile: "unused.db")
+    decision_navigation.create_decision_navigation_tools(
+        domain_context_file="package:genai_graph/agent/skills/decision-navigation/SKILL.md"
+    )
+    assert "decision" in captured["config"].domain_context.lower()
+
+
 def test_tool_factory_navigate_folder_renders_pack(monkeypatch: pytest.MonkeyPatch) -> None:
     pack = EvidencePack(
         query="What was the deficit?",

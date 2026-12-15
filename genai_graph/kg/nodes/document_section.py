@@ -113,6 +113,14 @@ class SectionChunk(BaseModel):
     chunk_index: int = Field(..., description="0-based position of this chunk within its section")
     chunk_text: str = Field(..., description="A contiguous slice of the section's body text")
     token_count: int = Field(..., description="Approximate token count of chunk_text")
+    kind: str = Field(default="text", description="Source unit kind: text, paragraph, or table_row")
+    locator: str = Field(default="", description="Human-readable source location")
+    source_start: int | None = Field(default=None, description="Inclusive character offset in the section text")
+    source_end: int | None = Field(default=None, description="Exclusive character offset in the section text")
+    line_start: int | None = Field(default=None, description="One-based source line")
+    line_end: int | None = Field(default=None, description="One-based inclusive source line")
+    contextual_text: str = Field(default="", description="Retrieval text including non-verbatim context")
+    chunker_fingerprint: str = Field(default="", description="Fingerprint of the chunking policy")
 
 
 SectionChunkNode: GraphNode = GraphNode(

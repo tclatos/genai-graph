@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from loguru import logger
 
@@ -156,6 +156,8 @@ def build_document_graph(
     embeddings_id: str | None = None,
     fts: bool = True,
     chunk_size_tokens: int = 1500,
+    chunk_policy: Literal["default", "record"] = "default",
+    record_max_chars: int = 2500,
     access_control_provider_spec: str | None = None,
     access_control_options: dict[str, Any] | None = None,
     inheritance_mode: str = "intersection",
@@ -198,6 +200,8 @@ def build_document_graph(
         embeddings_id: Embeddings model for SectionChunk vectors (None disables).
         fts: Create the native BM25/FTS index over sections.
         chunk_size_tokens: Target chunk size for long sections.
+        chunk_policy: Use "record" for row and paragraph source units.
+        record_max_chars: Maximum source span size for record-aware chunks.
         root_metadata: Key/value pairs stored on the root Folder's `metadata` map
             (e.g. `source_folder_id` recorded by the caller).
 
@@ -279,6 +283,8 @@ def build_document_graph(
             retrieval_config=RetrievalConfig(
                 embeddings_id=embeddings_id,
                 chunk_size_tokens=chunk_size_tokens,
+                chunk_policy=chunk_policy,
+                record_max_chars=record_max_chars,
                 fts=fts,
             ),
             embed_workers=max(1, embed_workers if embed_workers is not None else workers),

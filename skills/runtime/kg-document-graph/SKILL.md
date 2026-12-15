@@ -48,8 +48,10 @@ re-ingesting unchanged files is a no-op MERGE. When an entity factory
 `Document` node for the same file, it MERGEs into the *same* node — provenance and extracted
 entities share one graph node.
 
-**Tables & Images:** Embedded directly in section markdown. Large tables (>30 lines) are
-condensed during outline generation. Uncaptioned images (>10KB) are described via VLM and cached.
+**Tables & Images:** Embedded directly in section markdown. Only large numeric
+tables are sampled for outlines; prose/Q&A and small tables retain their content.
+Long narrative sections have `Lines A-B` summaries to route exact source reads.
+Source-validity cautions are prominent, not automatic exclusions. Uncaptioned images (>10KB) are described via VLM and cached.
 Visual reasoning uses the `query_image` tool (max 3 calls).
 
 ## Factories
@@ -124,6 +126,19 @@ into an agent profile (see `kg-query` and `genai-tk/add-tool`).
 The agentic RAG loop: `get_folder_toc` → `get_document_toc` (the map with descriptions and keywords) →
 `get_section_content` (only the sections worth reading) → `query_image` (if visual confirmation needed, max 3) → answer.
 
+Agent section reads default to 120 numbered lines / 12,000 characters total,
+shared across comma-separated IDs. Lines are section-relative and 1-based.
+Use `start_line` and `max_lines` to jump to a TOC summary's `Lines A-B` range.
+Follow `PARTIAL` continuation coordinates; `start_column` resumes an oversized
+single line. Never treat a partial result as the entire section. Short H1
+introductions include direct children only within the shared budget; pass
+`include_children=False` for an exact section read.
+Verify headers, units, source-validity warnings and answer-vs-reviewer columns
+in the original text before citing a fact. Summaries are navigation, not proof.
+
+The separate graph fact/run extraction pipeline is paused in
+[experiment/evidence](../../../experiment/evidence/README.md), not part of ingestion.
+
 ## CLI
 
 ```bash
@@ -160,18 +175,12 @@ cli docgraph build ./docs --db ./data/kg/tree.db --force graph # re-ingest, reus
 uv run just test
 ```
 
-Record-aware graph backfill and native chunk retrieval are documented in
-[docs/evidence.md](../../../docs/evidence.md). Backfill reads stored section
-text, and folder/document scopes and ACLs restrict source reads. New builds can
+New builds can
 pass `chunk_policy="record"` and `record_max_chars=2500` to
-`build_document_graph` or `document_graph_flow`. `FactExtractor` from
-`genai_graph.evidence.graph_extract` stores validated facts and extraction runs
-in the graph; its synchronous `load` reads compatible results without invoking a
-model. Fact quotes are verbatim section spans, not contextual search text.
-Use `FactExtractor.repair_citations(backend, corpus)` to restore missing source
-edges on compatible, authorized facts after an old shared-relation schema upgrade.
-`search_chunks` uses `candidates=50` per native ranking independently of output
-`limit`, keeping evaluated top-k results consistent with production.
+`build_document_graph` or `document_graph_flow` for ordinary source chunks.
+Fact extraction, run nodes and the associated backfill/index experiment are
+archived in [experiment/evidence](../../../experiment/evidence/README.md);
+do not import or enable those archived modules.
 
 ## Avoid
 

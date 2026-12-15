@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
 from genai_graph.kg.document_graph.outline_extract import (
+    BranchOutline,
     DocumentOutline,
     OutlineConfig,
     OutlineEntry,
+    SummaryPart,
     _cache_path,
     _resolve_llm_id,
     extract_outline,
@@ -32,6 +35,84 @@ def _outline() -> DocumentOutline:
 
 def _config(tmp_path: Path) -> OutlineConfig:
     return OutlineConfig(llm="fake@fake", cache_root=str(tmp_path))
+
+
+@pytest.mark.unit
+def test_source_ranges_are_cached_but_not_requested_from_model() -> None:
+    outline = _outline()
+    outline.sections[0].parts = [SummaryPart(line_start=1, line_end=10, summary="Source overview.")]
+    restored = DocumentOutline.model_validate_json(outline.model_dump_json())
+    assert restored.sections[0].parts == outline.sections[0].parts
+    schema = DocumentOutline.model_json_schema()
+    assert "root_parts" not in schema["properties"]
+    assert "parts" not in schema["$defs"]["OutlineEntry"]["properties"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("html", [False, True])
+def test_text_tables_retain_middle_answers(html: bool) -> None:
+    from genai_graph.kg.document_graph.outline_extract import _clean_markdown_for_prompt
+
+    rows = [f"| Question {i}? | Answer: responsibility remains with customer {i}. |" for i in range(20)]
+    raw = "| Question | Answer |\n|---|---|\n" + "\n".join(rows) + "\n"
+    if html:
+        raw = (
+            "<table>\n"
+            + "\n".join(
+                f"<tr><td>Question {i}?</td><td>Answer: responsibility remains with customer {i}.</td></tr>"
+                for i in range(40)
+            )
+            + "\n</table>"
+        )
+    assert "responsibility remains with customer 10" in _clean_markdown_for_prompt(raw)
+
+
+@pytest.mark.unit
+def test_large_numeric_table_still_has_bounded_sample() -> None:
+    from genai_graph.kg.document_graph.outline_extract import _clean_markdown_for_prompt
+
+    raw = "| Year | Count | Cost |\n|---|---|---|\n" + "".join(f"| {2000 + i} | {i} | {i * 10} |\n" for i in range(40))
+    assert "table rows omitted" in _clean_markdown_for_prompt(raw)
+
+
+@pytest.mark.unit
+def test_long_text_has_exact_range_summaries_and_source_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from genai_graph.kg.document_graph.outline_merge import merge_outline
+    from genai_graph.kg.document_graph.tree_parser import detect_headings, slice_sections
+
+    raw = "# Questions\n\n**NOT THE CORRECT FILE**\n\n" + "".join(
+        f"Topic {i}: supplier obligations and concrete source conditions.\n\n" for i in range(150)
+    )
+    captured: list[str] = []
+
+    def branch(**kwargs) -> BranchOutline:
+        captured.append(kwargs["branch_raw"])
+        title, level, _ = kwargs["branch_headings"][0]
+        return BranchOutline(sections=[OutlineEntry(title=title, level=level, summary="Supplier obligations.")])
+
+    monkeypatch.setattr("genai_graph.kg.document_graph.outline_extract._context_window_for", lambda _: None)
+    monkeypatch.setattr(
+        "genai_graph.kg.document_graph.outline_extract._call_llm",
+        lambda **_: DocumentOutline(
+            document_description="Questions and answers.",
+            document_summary="Customer responses.",
+            sections=[OutlineEntry(title="Questions", level=1)],
+        ),
+    )
+    monkeypatch.setattr("genai_graph.kg.document_graph.outline_extract._call_branch_llm", branch)
+    result = extract_outline(raw, "ranges", "qa.md", _config(tmp_path), warnings=[])
+    assert result.outline is not None
+    parts = result.outline.sections[0].parts
+    assert parts[0].line_start == 1
+    source_lines = slice_sections(raw, detect_headings(raw))[0].text.splitlines()
+    assert parts[-1].line_end == len(source_lines)
+    assert all(a.line_end + 1 == b.line_start for a, b in pairwise(parts))
+    assert "\n".join(captured).splitlines() == source_lines
+    assert "NOT THE CORRECT FILE" in result.outline.document_description
+    merged = merge_outline(raw, result.outline, detect_headings(raw))
+    assert f"Lines {parts[-1].line_start}-{parts[-1].line_end}" in (merged[0].summary or "")
 
 
 @pytest.mark.unit

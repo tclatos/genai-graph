@@ -118,6 +118,28 @@ class TestInferLevels:
         titles = ["Alpha", "Beta", "Gamma", "Delta"]
         assert _infer_levels(titles, [1, 1, 1, 1]) == [1, 1, 1, 1]
 
+    def test_uppercase_document_title_parents_flat_numbered_sections(self) -> None:
+        raw = (
+            "# PURCHASING PRINCIPLES\n\nIntroduction.\n\n"
+            "# Implementation and applicability\n\nSuppliers must comply.\n\n"
+            "# 1. Employment\n\nWritten contracts.\n\n# 2. Safety\n\nSafe workplaces.\n\n"
+            "# 3. Environment\n\nControl pollution.\n"
+        )
+        sections = parse_markdown_tree(raw)
+        assert [(s.level, s.parent_index) for s in sections] == [(1, None), (2, 0), (2, 0), (2, 0), (2, 0)]
+
+    def test_heuristic_headings_ignore_code_and_quoted_uppercase(self) -> None:
+        raw = "Plain prose.\n\n```\nFALSE TITLE\n\nMORE CODE\n```\n\n> QUOTED TITLE\n\nOrdinary ending.\n"
+        assert len(parse_markdown_tree(raw)) == 1
+
+    def test_unmarked_uppercase_document_heading(self) -> None:
+        raw = "PURCHASING PRINCIPLES\n\nIntroduction.\n\nEMPLOYMENT CONTRACTS\n\nWritten contracts.\n"
+        sections = parse_markdown_tree(raw)
+        assert [(s.title, s.level) for s in sections] == [
+            ("PURCHASING PRINCIPLES", 1),
+            ("EMPLOYMENT CONTRACTS", 2),
+        ]
+
 
 @pytest.mark.unit
 class TestPreambleHeadingPruning:

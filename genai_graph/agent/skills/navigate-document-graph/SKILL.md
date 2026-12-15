@@ -26,7 +26,11 @@ Every section carries a one-line `description` (and optional `summary`) that ser
 
 3. **Read Only What Matters**:
    - Call `get_section_content(section_ids="<id1>,<id2>")` with comma-separated section IDs to read raw Markdown body text.
-   - For long sections or large tables (spanning 50+ lines), use `start_line` and `max_lines` (e.g. `get_section_content(section_ids="<id>", start_line=1, max_lines=40)`) to paginate or inspect headers without overflowing context.
+   - Reads default to 120 numbered lines / 12,000 characters, shared across all IDs. Lines are section-relative and 1-based.
+   - Use `include_summaries=True` on the TOC to find `Lines A-B` summaries, then read the relevant range with `start_line=A, max_lines=B-A+1` (at most 240 lines).
+   - Follow `PARTIAL` coordinates if more evidence is needed; `start_column` resumes inside an oversized single-line row. Never treat a partial read as the whole section.
+   - Short H1 introductions can include direct children within the shared budget. Each keeps its own ID. Use `include_children=False` for an exact read.
+   - Prose/Q&A tables are text, not just numeric grids. Check customer answers against reviewer comments and heed source cautions such as "NOT THE CORRECT FILE"; do not automatically discard or trust a flagged source.
 
 4. **Targeted Search When Lost**:
    - If the TOC outline does not point directly to the answer, call `search_sections(query="<search term>", document_id="<doc_id>")`.
@@ -82,6 +86,6 @@ Every section carries a one-line `description` (and optional `summary`) that ser
 | `get_folder_toc` | List documents in a folder | `folder_id: str \| None` |
 | `list_documents` | List all ingested documents | None |
 | `get_document_toc` | Get section outline / hierarchy | `document_id: str`, `max_level: int = 2`, `include_summaries: bool = False` |
-| `get_section_content` | Read raw Markdown body text | `section_ids: str`, `start_line: int \| None`, `max_lines: int \| None` |
+| `get_section_content` | Read bounded, numbered original text | `section_ids: str`, `start_line=1`, `start_column=1`, `max_lines=120`, `max_chars=12000`, `include_children=True` |
 | `search_sections` | Hybrid vector + BM25 search | `query: str`, `document_id: str \| None`, `folder_id: str \| None`, `limit: int = 20` |
 | `query_image` | VLM inspection of chart/plot/diagram | `image: str`, `question: str`, `model: str \| None` |

@@ -83,9 +83,27 @@ flowchart TD
 ### Smart Table Condensation & Hierarchical Parallel Summarization
 
 To achieve fast, high-quality summarization without blowing up prompt budgets or losing critical aggregate metrics:
-1. **Smart Table Condensation**: Markdown tables retain column headers, delimiter rows, the first 3 data rows (categories), and the last 2 data rows (totals/closing figures), replacing middle rows with an informative row-count and column-name omission line.
+1. **Content-aware table handling**: Small tables and prose/Q&A tables retain their contents in summarizer input. Only large, predominantly numeric tables are sampled (headers, first 3 and last 2 rows, explicit omission notice). Classification is a best-effort cell heuristic, not a document-domain switch; raw graph text is never sampled.
 2. **Hierarchical L1 Branch Grouping**: Sections are grouped by top-level Level 1 headings with their nested Level 2–6 descendant subsections.
 3. **Parallel LLM Worker Pool**: Each branch is summarized concurrently across worker threads, instructing the LLM to inspect table headers and sampled rows to produce specific routing descriptions (e.g. resolving `Table 1` to *"Monthly receipts from individual income tax, corporation tax, and customs"*).
+
+Long narrative sections (over 120 lines or 3,000 estimated tokens), including
+text presented as a table, also receive summaries of contiguous parts. Each
+part is bounded at a paragraph/row boundary near 1,500 estimated tokens or
+120 lines. The parser, not the LLM, assigns inclusive section-relative ranges:
+`Lines 1-54: ...`, `Lines 55-120: ...`. They are stored in the existing section
+summary; no fact/run graph nodes or evidence-extraction stage are involved.
+An indivisible source line can exceed the target token size. Failed parts are
+marked `UNSUMMARIZED`, reported as build warnings, and not cached as complete.
+
+Explicit source cautions such as “NOT THE CORRECT FILE” are retained prominently
+in section and document routing text. They do not automatically exclude a file.
+Summaries route reads; answers still require inspecting the original source.
+
+For degenerate flat headings, a leading uppercase document title parents the
+following numbered/title-case sections. Standalone uppercase headings and bold
+subheads provide conservative fallback anchors. Real mixed-level Markdown stays
+authoritative; code, quoted text and table cells are not heading candidates.
 
 ---
 

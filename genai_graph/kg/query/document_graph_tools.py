@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import yaml
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from genai_graph.kg.backend import KgBackend, LadybugBackend
 from genai_graph.kg.connections import get_connection
@@ -721,9 +721,8 @@ def build_toc_tree(
     Each node is `{id, title, description?, summary?, sections?}`. Heading level and
     token count are deliberately not emitted: level is redundant with the tree's own
     nesting, and token count adds nothing an agent can act on once `description`
-    already answers "is this worth opening?". The synthetic level-0 root section is
-    unwrapped — it is a container for preamble text, not a heading an agent would
-    navigate to.
+    already answers "is this worth opening?". The synthetic level-0 root is
+    unwrapped unless it has a summary or is the document's only readable section.
 
     Args:
         include_summaries: Also emit the fuller `summary` where one exists. Off by
@@ -759,7 +758,8 @@ def build_toc_tree(
 
     root_rows = [r for r in toc_rows if r.get("level") == 0]
     if root_rows:
-        return build(root_rows[0]["section_id"])
+        children = build(root_rows[0]["section_id"])
+        return children if children and not root_rows[0].get("summary") else build(None)
     return build(None)
 
 
@@ -1025,6 +1025,115 @@ def get_section_content(
     return (rows, query) if return_query else rows
 
 
+class SectionReadOptions(BaseModel):
+    """Bounds shared by every section returned in one agent read."""
+
+    start_line: int = Field(default=1, ge=1)
+    start_column: int = Field(default=1, ge=1)
+    max_lines: int = Field(default=120, ge=1, le=240)
+    max_chars: int = Field(default=12000, ge=1000, le=16000)
+    include_children: bool = True
+
+
+class _SectionReadToolInput(SectionReadOptions):
+    section_ids: str = Field(description="Comma-separated IDs of 1 to 10 sections to read.")
+
+
+def read_section_content(
+    backend: KgBackend,
+    section_ids: list[str],
+    options: SectionReadOptions | None = None,
+    *,
+    user_context: Any = None,
+) -> str:
+    """Read bounded, numbered source ranges with explicit continuation coordinates."""
+    opts = options or SectionReadOptions()
+    if not section_ids or len(section_ids) > 10:
+        raise ValueError("Request between 1 and 10 section IDs.")
+    rows = get_section_content(backend, section_ids, user_context=user_context)
+    if not rows:
+        return "No accessible sections found for the requested IDs."
+    primary_ids = {row["section_id"] for row in rows}
+    requested = set(primary_ids)
+    expanded: list[dict[str, Any]] = []
+    for row in rows:
+        expanded.append(row)
+        if (
+            opts.include_children
+            and opts.start_line == opts.start_column == 1
+            and len(row["text"]) <= 800
+            and len(row["text"].splitlines()) <= 8
+        ):
+            toc = get_document_toc(backend, row["content_hash"])
+            parent = next((s for s in toc if s["section_id"] == row["section_id"]), None)
+            if parent and parent["level"] == 1:
+                children = [
+                    s["section_id"]
+                    for s in toc
+                    if s["parent_section_id"] == row["section_id"] and s["section_id"] not in requested
+                ]
+                if children:
+                    expanded.extend(get_section_content(backend, children, user_context=user_context))
+                    requested.update(children)
+
+    output: list[str] = []
+    remaining_lines = opts.max_lines
+    remaining_chars = opts.max_chars
+    for index, row in enumerate(expanded):
+        if remaining_lines == 0 or remaining_chars < 700:
+            output.append(
+                f"Unread sections: {len(expanded) - index}; next: get_section_content("
+                f"section_ids='{row['section_id']}', include_children=False)."
+            )
+            break
+        lines = row["text"].splitlines()
+        start = opts.start_line - 1 if row["section_id"] in primary_ids else 0
+        column = opts.start_column - 1 if row["section_id"] in primary_ids else 0
+        if start >= len(lines) and lines:
+            raise ValueError(f"{row['section_id']} has {len(lines)} lines; start_line={start + 1} is out of range.")
+        if lines and column > len(lines[start]):
+            raise ValueError(f"start_column is beyond line {start + 1} in {row['section_id']}.")
+        header = (
+            f"### [{row['section_id']}] {str(row['title'])[:180]}\n"
+            f"Section-relative lines; source starts at document line {row['line_start']}. "
+            f"Total: {len(lines)} lines.\n"
+        )
+        body: list[str] = []
+        budget = remaining_chars - len(header) - 450
+        cursor = start
+        while cursor < len(lines) and remaining_lines > 0 and budget > 30:
+            prefix = f"L{cursor + 1}" + (f":C{column + 1}" if column else "") + ": "
+            text = lines[cursor][column:]
+            available = budget - len(prefix) - 1
+            if len(text) > available and body:
+                break
+            taken = text[:available]
+            body.append(prefix + taken)
+            budget -= len(prefix) + len(taken) + 1
+            remaining_lines -= 1
+            if len(taken) < len(text):
+                column += len(taken)
+                break
+            cursor += 1
+            column = 0
+        if cursor < len(lines):
+            footer = (
+                f"\nPARTIAL: {len(lines) - cursor} lines remain (including a partial line if present). "
+                f"Continue: get_section_content(section_ids='{row['section_id']}', "
+                f"start_line={cursor + 1}, start_column={column + 1}, include_children=False)."
+            )
+        else:
+            footer = "\nEND: section fully read." if start == 0 and opts.start_column == 1 else "\nEND of section."
+        block = header + "\n".join(body) + footer
+        output.append(block)
+        remaining_chars -= len(block) + 2
+        if cursor < len(lines):
+            if index + 1 < len(expanded):
+                output.append(f"Also unread: {len(expanded) - index - 1} section(s); inspect their TOC IDs.")
+            break
+    return "\n\n".join(output)
+
+
 @overload
 def reconstruct_document(backend: KgBackend, document_id: str, return_query: Literal[False] = False) -> str | None: ...
 
@@ -1071,15 +1180,11 @@ def _collect_subtree_section_ids(toc_rows: list[dict[str, Any]], root_section_id
 
 
 @overload
-def reconstruct_section(
-    backend: KgBackend, section_id: str, return_query: Literal[False] = False
-) -> str | None: ...
+def reconstruct_section(backend: KgBackend, section_id: str, return_query: Literal[False] = False) -> str | None: ...
 
 
 @overload
-def reconstruct_section(
-    backend: KgBackend, section_id: str, return_query: Literal[True]
-) -> tuple[str | None, str]: ...
+def reconstruct_section(backend: KgBackend, section_id: str, return_query: Literal[True]) -> tuple[str | None, str]: ...
 
 
 def reconstruct_section(
@@ -2029,48 +2134,42 @@ def create_document_graph_tools(
         except Exception as exc:
             return _tool_error(exc)
 
-    @tool("get_section_content")
+    @tool("get_section_content", args_schema=_SectionReadToolInput)
     def _get_section_content(
         section_ids: str,
-        start_line: int | None = None,
-        max_lines: int | None = None,
+        start_line: int = 1,
+        max_lines: int = 120,
+        start_column: int = 1,
+        max_chars: int = 12000,
+        include_children: bool = True,
     ) -> str:
-        """Fetch the raw Markdown text of one or more sections. Comma-separated section_ids.
+        """Read numbered source lines for comma-separated section IDs, within a shared budget.
 
-        Optional start_line (1-indexed) and max_lines slice long section tables/text.
+        Request 1 to 10 IDs. Lines and columns are section-relative and 1-based.
+        Defaults: 120 lines / 12000 characters total; limits: 240 lines / 16000
+        characters. Follow PARTIAL continuation coordinates to read more, or use
+        line ranges from the TOC summary. Short H1 introductions also include direct
+        children within that same budget; pass include_children=False for exact reads.
+        start_column permits continuing a single very long table row without losing text.
         """
         ids = [s.strip() for s in section_ids.split(",") if s.strip()]
         try:
             backend = _connect(db_path)
             ctx = get_active_user_context()
-            rows = get_section_content(backend, ids, user_context=ctx)
+            return read_section_content(
+                backend,
+                ids,
+                SectionReadOptions(
+                    start_line=start_line,
+                    start_column=start_column,
+                    max_lines=max_lines,
+                    max_chars=max_chars,
+                    include_children=include_children,
+                ),
+                user_context=ctx,
+            )
         except Exception as exc:
             return _tool_error(exc)
-        if not rows:
-            try:
-                unfiltered = get_section_content(backend, ids, user_context=UserContext(is_admin=True))
-                if unfiltered:
-                    return f"Access Denied: You do not have permission to view requested section(s): {section_ids}"
-            except Exception:
-                pass
-            return f"No sections found for ids: {section_ids}"
-
-        rendered_sections = []
-        for r in rows:
-            text = r["text"]
-            if start_line is not None or max_lines is not None:
-                lines = text.splitlines()
-                s_idx = max(0, (start_line - 1)) if start_line is not None else 0
-                e_idx = s_idx + max_lines if max_lines is not None else len(lines)
-                sliced_lines = lines[s_idx:e_idx]
-                header = (
-                    f"### [{r['section_id']}] {r['title']} (lines {s_idx + 1}-{min(e_idx, len(lines))} of {len(lines)})"
-                )
-                rendered_sections.append(f"{header}\n\n" + "\n".join(sliced_lines))
-            else:
-                rendered_sections.append(f"### [{r['section_id']}] {r['title']}\n\n{text}")
-
-        return "\n\n---\n\n".join(rendered_sections)
 
     @tool("search_sections")
     def _search_sections(

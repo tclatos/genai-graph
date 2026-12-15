@@ -35,6 +35,7 @@ from genai_tk.extra.structured.linkml_processor import linkml_extract, run_struc
 from genai_tk.utils.tokens import count_tokens
 from loguru import logger
 from pydantic import BaseModel, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from genai_graph.kg.document_graph.summarize import _clean_text, _is_length_limit_error
 from genai_graph.kg.document_graph.tree_parser import (
@@ -152,6 +153,14 @@ class DocumentTocPreamble(BaseModel):
         return data
 
 
+class SummaryPart(BaseModel):
+    """Routing summary of a deterministic, section-relative source range."""
+
+    line_start: int = Field(ge=1)
+    line_end: int = Field(ge=1)
+    summary: str
+
+
 class OutlineEntry(BaseModel):
     """One section in the LLM's table of contents for a document."""
 
@@ -171,6 +180,7 @@ class OutlineEntry(BaseModel):
         default_factory=list,
         description="3-7 specific search keywords/entities/topics for this section",
     )
+    parts: SkipJsonSchema[list[SummaryPart]] = Field(default_factory=list)
 
 
 class BranchOutline(BaseModel):
@@ -211,6 +221,7 @@ class DocumentOutline(BaseModel):
     sections: list[OutlineEntry] = Field(
         ..., description="Every section in document order; titles must appear verbatim."
     )
+    root_parts: SkipJsonSchema[list[SummaryPart]] = Field(default_factory=list)
 
 
 class OutlineConfig(BaseModel):
@@ -293,8 +304,9 @@ def _context_window_for(llm_id: str) -> int | None:
 def _policy_hash(config: OutlineConfig, llm_id: str) -> str:
     """Stable short hash of the LLM + policy fields that affect the outline."""
     payload = (
-        f"multi-tier-v1|{llm_id}|{config.structure_strategy}|{config.generate_summaries}|"
-        f"{config.summary_min_tokens}|{config.max_description_words}|{config.max_summary_words}"
+        f"content-aware-ranges-v1|{llm_id}|{config.structure_strategy}|{config.generate_summaries}|"
+        f"{config.summary_min_tokens}|{config.max_description_words}|{config.max_summary_words}|"
+        f"{config.max_description_chars}|{config.max_summary_chars}"
     )
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
 
@@ -351,10 +363,29 @@ def _condense_table_smart(table_block: str, head_rows: int = 3, tail_rows: int =
     return "\n" + "\n".join(res) + "\n"
 
 
+def _is_numeric_table(table: str) -> bool:
+    """Recognize predominantly numeric cells, not prose containing some numbers."""
+    from bs4 import BeautifulSoup
+
+    if "<table" in table.lower():
+        soup = BeautifulSoup(table, "html.parser")
+        cells = [cell.get_text(" ", strip=True) for cell in soup.select("td")]
+    else:
+        cells = [
+            cell.strip()
+            for line in table.splitlines()[2:]
+            for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))
+            if cell.strip() and not re.fullmatch(r"[:\-\s]+", cell.strip())
+        ]
+    populated = [cell for cell in cells if cell and cell not in {"-", "—", "–", "N/A"}]
+    numeric = sum(bool(re.fullmatch(r"[$€£¥]?\s*[-+(]?\d[\d\s,.%/():+\-]*[a-zA-Z]{0,3}", cell)) for cell in populated)
+    return bool(populated) and numeric / len(populated) >= 0.6
+
+
 def _condense_html_table(html_table: str, max_lines: int = 30) -> str:
     """Condense large HTML tables by keeping first max_lines with an omission comment."""
     lines = html_table.strip().splitlines()
-    if len(lines) <= max_lines:
+    if len(lines) <= max_lines or not _is_numeric_table(html_table):
         return html_table
     kept_lines = lines[:max_lines]
     omitted = len(lines) - max_lines
@@ -366,7 +397,7 @@ def _condense_html_table(html_table: str, max_lines: int = 30) -> str:
 
 
 def _clean_markdown_for_prompt(raw: str, head_rows: int = 3, tail_rows: int = 2) -> str:
-    """Drop ``Page N`` artifacts and condense bulky tables/numeric runs with head + tail row sampling."""
+    """Retain prose/Q&A tables; sample only large numeric tables and numeric runs."""
     # 1. Drop page markers
     text = _PAGE_MARKER_RE.sub("", raw)
 
@@ -382,7 +413,10 @@ def _clean_markdown_for_prompt(raw: str, head_rows: int = 3, tail_rows: int = 2)
     table_re = re.compile(r"(?:^[ \t]*\|[^\n]+\|[ \t]*\n){4,}", re.MULTILINE)
 
     def _replace_table(m: re.Match) -> str:
-        return _condense_table_smart(m.group(0), head_rows=head_rows, tail_rows=tail_rows)
+        table = m.group(0)
+        if len(table.splitlines()) > 32 and _is_numeric_table(table):
+            return _condense_table_smart(table, head_rows=head_rows, tail_rows=tail_rows)
+        return table
 
     text = table_re.sub(_replace_table, text)
 
@@ -412,6 +446,55 @@ def _clean_markdown_for_prompt(raw: str, head_rows: int = 3, tail_rows: int = 2)
     text = text.replace("\t", " ")
 
     return text
+
+
+_SUMMARY_GUIDANCE = """
+    Treat tables by their CONTENT, not their format: prose/Q&A rows are ordinary text.
+    Preserve answers, scope exclusions, conditions, units and distinctions between a
+    customer answer and an internal reviewer comment. Do not infer missing units.
+    For large numeric tables, describe dimensions, units and coverage, not every value.
+    Highlight explicit source-validity warnings (wrong file, superseded, draft, do not use)
+    prominently in the section AND document summary. A warning is a source statement,
+    not permission to discard the source automatically.
+    Do not summarize descendants as the parent's own text. Short introductions and
+    structural dividers need no summary; never repeat a title as a description.
+"""
+
+
+def _source_notices(raw: str) -> list[str]:
+    notices = []
+    for line in raw.splitlines():
+        text = line.strip().strip("#*_ ").strip()
+        if len(text) <= 180 and re.search(
+            r"\b(?:not the correct file|do not use|superseded|obsolete|for reference only)\b"
+            r"|^(?:draft|preliminary)(?:\s+version)?$",
+            text,
+            re.IGNORECASE,
+        ):
+            notices.append(text)
+    return list(dict.fromkeys(notices))
+
+
+def _range_parts(text: str) -> list[SummaryPart]:
+    """Partition long source text on paragraph/row boundaries with exact line coordinates."""
+    lines = text.splitlines()
+    parts: list[SummaryPart] = []
+    start = 0
+    while start < len(lines):
+        end = start
+        tokens = 0
+        while end < len(lines) and end - start < 120:
+            size = count_tokens(lines[end])
+            if end > start and tokens + size > 1500:
+                break
+            tokens += size
+            end += 1
+        if end < len(lines):
+            blank = next((i + 1 for i in range(end - 1, start + (end - start) // 2, -1) if not lines[i].strip()), None)
+            end = blank or end
+        parts.append(SummaryPart(line_start=start + 1, line_end=end, summary=""))
+        start = end
+    return parts
 
 
 # Words that carry no routing signal on their own: generic filing/document
@@ -529,6 +612,7 @@ def _clean_outline(outline: DocumentOutline, config: OutlineConfig) -> DocumentO
                 update={
                     "description": description,
                     "summary": _clean_text(entry.summary, config.max_summary_chars) if entry.summary else None,
+                    "parts": [],
                 }
             )
         )
@@ -537,6 +621,7 @@ def _clean_outline(outline: DocumentOutline, config: OutlineConfig) -> DocumentO
             "document_description": _clean_text(outline.document_description, config.max_description_chars),
             "document_summary": _clean_text(outline.document_summary, config.max_summary_chars),
             "sections": cleaned_sections,
+            "root_parts": [],
         }
     )
 
@@ -781,6 +866,7 @@ def _align_outline(outline: DocumentOutline, algo_headings: list[tuple[str, int,
                     description=entry.description,
                     summary=entry.summary,
                     keywords=list(entry.keywords) if entry.keywords else [],
+                    parts=list(entry.parts),
                 )
             )
         else:
@@ -913,7 +999,7 @@ def _build_branch_prompt(
         {branch_raw}
         --- end branch content ---
     """
-    return system, user
+    return system + _SUMMARY_GUIDANCE, user
 
 
 def _default_call_branch_llm(
@@ -1090,7 +1176,7 @@ def _default_synthesize_document_summary(
 ) -> tuple[str, str]:
     from genai_tk.core.factories.llm_factory import get_llm
 
-    top_level_desc = "\n".join(f"- {e.title}: {e.description}" for e in section_entries[:15] if e.description)
+    top_level_desc = "\n".join(f"- {e.title}: {e.description}" for e in section_entries if e.description)
     preamble_excerpt = preamble_text[:1500]
 
     system = f"""
@@ -1142,7 +1228,7 @@ async def _asynthesize_document_summary(
 
     from genai_tk.core.factories.llm_factory import get_llm
 
-    top_level_desc = "\n".join(f"- {e.title}: {e.description}" for e in section_entries[:15] if e.description)
+    top_level_desc = "\n".join(f"- {e.title}: {e.description}" for e in section_entries if e.description)
     preamble_excerpt = preamble_text[:1500]
 
     system = f"""
@@ -1397,7 +1483,7 @@ def _build_prompt(*, filename: str, raw: str, config: OutlineConfig) -> tuple[st
         {raw}
         --- end document ---
     """
-    return system, user
+    return system + _SUMMARY_GUIDANCE, user
 
 
 def _default_call_llm(
@@ -1585,6 +1671,87 @@ def _write_cached(cache_path: Path, result: OutlineResult) -> None:
         logger.warning("Could not write outline cache {}: {}", cache_path, exc)
 
 
+async def _enrich_source_ranges(
+    result: OutlineResult,
+    raw: str,
+    headings: list[tuple[str, int, int]],
+    filename: str,
+    config: OutlineConfig,
+    llm_id: str,
+    warnings: list[str],
+) -> OutlineResult:
+    if result.outline is None:
+        return result
+    outline = result.outline
+    sections = slice_sections(raw, headings)
+    entries = iter(outline.sections)
+    calls = 0
+    incomplete = False
+    semaphore = asyncio.Semaphore(max(1, config.workers))
+
+    async def summarize_part(section: FlatSection, part: SummaryPart) -> SummaryPart:
+        nonlocal calls, incomplete
+        title = f"{section.title} [lines {part.line_start}-{part.line_end}]"
+        source = "\n".join(section.text.splitlines()[part.line_start - 1 : part.line_end])
+        async with semaphore:
+            calls += 1
+            response = await _acall_branch_llm_with_retry(
+                llm_id=llm_id,
+                filename=filename,
+                branch_title=title,
+                branch_headings=[(title, max(1, section.level), section.line_start + part.line_start - 1)],
+                branch_raw=source,
+                config=config,
+                warnings=warnings,
+            )
+        summary = (
+            (response.sections[0].summary or response.sections[0].description)
+            if response and response.sections
+            else None
+        )
+        if not summary:
+            incomplete = True
+            message = f"{filename}: range summary unavailable for {title}; original source remains readable."
+            warnings.append(message)
+            logger.warning(message)
+        return part.model_copy(
+            update={"summary": _clean_text(summary, config.max_summary_chars) if summary else "UNSUMMARIZED"}
+        )
+
+    for section in sections:
+        entry = next(entries) if section.level > 0 else None
+        notices = _source_notices(section.text)
+        if entry:
+            if section.token_count < min(80, config.summary_min_tokens):
+                entry.summary = None
+            if notices:
+                entry.description = "SOURCE CAUTION: " + "; ".join(notices)
+                entry.summary = entry.description + (" " + entry.summary if entry.summary else "")
+        cleaned = _clean_markdown_for_prompt(section.text)
+        if (len(section.text.splitlines()) > 120 or count_tokens(cleaned) > 3000) and not _is_numeric_table(
+            section.text
+        ):
+            parts = _range_parts(section.text)
+            if len(parts) > 1:
+                summarized = list(await asyncio.gather(*(summarize_part(section, part) for part in parts)))
+                if entry:
+                    entry.parts = summarized
+                else:
+                    outline.root_parts = summarized
+    notices = _source_notices(raw)
+    if notices:
+        caution = "SOURCE CAUTION: " + "; ".join(notices)
+        outline.document_description = caution + " " + outline.document_description
+        outline.document_summary = caution + " " + outline.document_summary
+    return result.model_copy(
+        update={
+            "outline": outline,
+            "llm_calls": result.llm_calls + calls,
+            "reason": "incomplete_range_summaries" if incomplete else result.reason,
+        }
+    )
+
+
 async def aextract_outline(
     md_text: str,
     text_digest: str,
@@ -1696,7 +1863,8 @@ async def aextract_outline(
     if preamble_toc_used:
         result = result.model_copy(update={"llm_calls": result.llm_calls + 1})
 
-    if cache_path is not None:
+    result = await _enrich_source_ranges(result, md_text, algo_headings, filename, config, llm_id, warnings)
+    if cache_path is not None and result.reason != "incomplete_range_summaries":
         _write_cached(cache_path, result)
     return result
 

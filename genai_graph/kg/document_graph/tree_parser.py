@@ -285,6 +285,11 @@ def _infer_levels(titles: list[str], md_levels: list[int]) -> list[int]:
         return md_levels
 
     depths = [_outline_depth(t) for t in titles]
+    has_document_title = (
+        len(titles) >= 3 and titles[0].isupper() and depths[0] is None and any(not t.isupper() for t in titles[1:])
+    )
+    if has_document_title:
+        return [1] + [min(6, (d or 1) + 1) for d in depths[1:]]
     if sum(d is not None for d in depths) < 3:
         return md_levels
 
@@ -464,7 +469,33 @@ def detect_headings(raw: str) -> list[tuple[str, int, int]]:
         depth += tok.nesting
 
     if not headings:
-        headings = _detect_heuristic_headings(raw)
+        eligible_lines: set[int] = set()
+        for tok in tokens:
+            if tok.type == "paragraph_open" and tok.level == 0 and tok.map:
+                eligible_lines.update(range(tok.map[0] + 1, tok.map[1] + 1))
+        headings = [h for h in _detect_heuristic_headings(raw) if h[2] in eligible_lines]
+        if headings and headings[0][0].isupper():
+            headings[0] = (headings[0][0], 1, headings[0][2])
+    else:
+        # Converters often mark the cover only, leaving bold subheads as paragraphs.
+        native_lines = {h[2] for h in headings}
+        for tok in tokens:
+            if tok.type != "inline" or tok.level != 1 or not tok.map or tok.map[1] - tok.map[0] != 1:
+                continue
+            line = tok.map[0] + 1
+            content = tok.content.strip()
+            if line in native_lines or not re.fullmatch(r"\*\*[^*\n]{4,100}\*\*", content):
+                continue
+            title = _strip_surrounding_emphasis(content)
+            if (
+                title.endswith((".", "!", "?", ":"))
+                or _is_spurious_heading(title, line)
+                or re.search(r"\b(?:not the correct file|do not use|superseded|obsolete|draft)\b", title, re.IGNORECASE)
+            ):
+                continue
+            parent_level = next((h[1] for h in reversed(headings) if h[2] < line), 1)
+            headings.append((title, min(6, parent_level + 1), line))
+        headings.sort(key=lambda h: h[2])
 
     inferred_levels = _infer_levels([h[0] for h in headings], [h[1] for h in headings])
     inferred = [(title, inferred_levels[idx], line_start) for idx, (title, _, line_start) in enumerate(headings)]

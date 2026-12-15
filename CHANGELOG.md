@@ -7,31 +7,44 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — [Semantic V
 
 ### Added
 
-- **Graph-backed evidence source units:** ingested sections now have chunks even
+- **Content-aware document navigation:** prose/Q&A and small tables retain their
+  content in outline input; only large numeric grids are sampled. Long narrative
+  sections gain deterministic line-range summaries and explicit source-validity
+  cautions remain visible. Flat converter headings can recover an uppercase
+  document title's hierarchy. Original source text remains unchanged.
+- **Bounded agent section reads:** shared line/character budgets, numbered source
+  lines, explicit continuation (including oversized single-line rows), and
+  budgeted child inclusion for short H1 introductions.
+- **Evidence extraction paused:** fact/run extraction code, dedicated tests and
+  docs are parked in [experiment/evidence](experiment/evidence/README.md).
+  Ordinary source chunks/retrieval remain active. The uncommitted full-rows
+  experiment has been removed.
+
+- **Archived experiment — graph-backed evidence source units:** ingested sections have chunks even
   without embeddings. Existing graph sections can be backfilled with record-aware,
   source-spanned chunks and searched with native BM25 and optional model-checked
   HNSW/RRF. Folder scopes and document ACLs apply to snapshots and search. Validated
   facts, per-chunk statuses and fingerprinted extraction runs are persisted in
   the graph and reused when compatible. Legacy chunk schemas migrate on access.
-- Graph evidence snapshots apply canonical defaults to null or missing defaulted
+- Archived graph evidence snapshots apply canonical defaults to null or missing defaulted
   properties on legacy Document rows while retaining required-field validation.
-- Extraction run fingerprints include resolved model options, including inline
+- Archived extraction run fingerprints include resolved model options, including inline
   reasoning and provider-routing settings, so option changes invalidate old runs.
 - Shared relationship schema upgrades add missing endpoint pairs in place rather
   than dropping other factories' citation edges. Evidence loading validates stored
   source spans even if old upgrades removed edges; `repair_citations` restores them
   without re-extraction.
-- Native evidence search uses a configurable fixed per-ranking candidate pool
+- Archived native evidence search uses a configurable fixed per-ranking candidate pool
   (default 50), so requesting more output rows does not alter the top results.
 - Distinct converter variants are no longer discarded solely because their filenames share a stem.
 - Decision-navigation context files now resolve package resource paths even when the tool factory is called directly.
-- **Evidence engine (`genai_graph.evidence`)**: a generic, domain-agnostic engine for
+- **Archived evidence engine (`genai_graph.evidence`)**: a generic, domain-agnostic engine for
   evidence-complete corpus analysis, with LinkML fact profiles, graph-native
   quoted extraction and retrieval, and evidence packs with listed overflow.
   The root `FactExtractor`, `ExtractedFact`, and `CorpusEvidence` now use graph
   sources; the obsolete parallel filesystem corpus and index have been removed.
 
-  See [docs/evidence.md](docs/evidence.md).
+  See the [on-hold experiment](experiment/evidence/README.md).
 - **LinkML Diamond Architecture — Epistemic Mixin, Pluggable Stage-4 Reconcilers & `linkml-map` Stage-2a (`genai_graph.kg`)**:
   - Added reusable epistemic provenance & resolution LinkML mixin [genai_graph/kg/schema/epistemic.yaml](genai_graph/kg/schema/epistemic.yaml) (`epistemic_schema_path()`) defining `SourceArtifact`, `UnresolvedObservation`, `ResolvedAs`, `CandidateResolution`, `GroundedConcept`, and `CandidateConcept` (`ontology_layer: epistemic`).
   - Added [genai_graph/kg/reconcile/](genai_graph/kg/reconcile/) with the `@runtime_checkable` `Reconciler` protocol, discriminated `ReconcilerConfig` union, `RegistryReconciler` (case/accent/punctuation-normalized matching across scalar and multivalued `STRING[]` fields, optional `observation_where` / `registry_where` Cypher filters, `NaN`-safe pandas cell handling, and `RESOLVED_AS` / `CANDIDATE_RESOLUTION` edge materialization), and `ConceptGrounder` (3-tier grounding over reference LinkML taxonomies: `ALIAS_EXACT` → vector cosine top-$K$ → `rapidfuzz` lexical fallback, automatic full-URI-to-CURIE compaction, `GroundedConcept` + `CANDIDATE_CONCEPT` edges, and `top_candidates()` for dynamic `Literal[...]` narrowing).

@@ -36,15 +36,18 @@ List documents in a folder as YAML:
 Returns the hierarchical section outline of a single document as YAML:
 - `document_id`: accepts content hash (full or prefix), filename, or path.
 - `max_level`: restricts depth (e.g. `max_level=2` for top-level headers only).
-- `include_summaries`: when `True`, includes synthesized section descriptions/summaries and table metrics.
-- Output contains each section's `id` (`{content_hash}::{sequence}`), `title`, `level`, and `description`.
+- `include_summaries`: when `True`, includes section summaries and `Lines A-B` routing summaries for long text.
+- Output contains each section's `id` (`{content_hash}::{sequence}`), `title`, and `description`; nested `sections` encode hierarchy.
 
-### `get_section_content(section_ids: str, start_line: int | None = None, max_lines: int | None = None) -> str`
-Retrieves raw Markdown body text for specified section IDs:
-- `section_ids`: comma-separated string of section IDs (e.g. `"568acd8b::3,568acd8b::4"`).
-- `start_line` (optional, 1-based): starting line offset within the section markdown.
-- `max_lines` (optional): maximum number of lines to return.
-- Essential for paginating tall/wide financial and statistical tables without context overflow.
+### `get_section_content(section_ids: str, start_line: int = 1, start_column: int = 1, max_lines: int = 120, max_chars: int = 12000, include_children: bool = True) -> str`
+Reads numbered original Markdown with explicit continuation:
+- `section_ids`: comma-separated string of 1–10 section IDs.
+- Coordinates are 1-based and section-relative, not document line numbers.
+- `max_lines` (1–240) and `max_chars` (1000–16000) are shared across every returned section.
+- Jump to a TOC summary's `Lines A-B` range with `start_line=A`.
+- `PARTIAL` gives exact next `start_line` / `start_column`; follow these when more evidence is needed. A column continuation retains the remainder of an oversized single-line row.
+- Short H1 introductions can include direct children within the same budget, each with its own ID. Disable this with `include_children=False`.
+- `END` means the section's end was reached, not that every requested or child section was read. Check unread-section indicators.
 
 ### `search_sections(query: str, limit: int = 20, folder_id: str | None = None, document_id: str | None = None, mode: str = "hybrid") -> str`
 Performs ranked search across section titles, chunk embeddings, keywords, and markdown text:

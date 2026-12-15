@@ -50,7 +50,12 @@ Returns all documents available in the knowledge base, with optional filtering b
 Returns the structural heading tree (H1, H2, H3...) of a specific document, along with section token counts. Enables agents to plan which sections to read without consuming prompt budget.
 
 ### 3. `get_section_content`
-Fetches the full Markdown content of a specific section by its deterministic `section_id` (e.g. `annual_report_2025.pdf#3.2`).
+Reads bounded, numbered original text by deterministic `section_id`. Defaults
+are 120 section-relative lines and 12,000 characters, shared across the requested
+IDs. Explicit continuation includes a column coordinate for oversized rows.
+Short H1 introductions can include direct children within the shared budget.
+Use TOC line-range summaries to jump to relevant text; summaries are routing
+aids rather than evidence.
 
 ### 4. `search_sections`
 Executes hybrid BM25 full-text and semantic search across section contents, returning ranked candidate sections with dynamic query relaxation.

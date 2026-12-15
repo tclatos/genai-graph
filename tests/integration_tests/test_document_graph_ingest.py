@@ -15,12 +15,15 @@ from genai_graph.kg.backend import LadybugBackend
 from genai_graph.kg.document_graph.ingest import drop_document_graph, ingest_document_graph
 from genai_graph.kg.factories.document_graph_factory import DocumentGraphFactory
 from genai_graph.kg.query.document_graph_tools import (
+    SectionReadOptions,
+    document_toc_yaml,
     get_available_indexes,
     get_document_toc,
     get_folder_path,
     get_folder_tree,
     get_section_content,
     list_documents,
+    read_section_content,
     reconstruct_document,
     reconstruct_section,
     resolve_document_id,
@@ -190,6 +193,67 @@ class TestDocumentGraphTools:
         # Subsection content must NOT leak into the parent section
         assert "Extra flags" not in rows[0]["text"]
 
+    def test_bounded_reader_expands_short_parent(self, ingested_backend: LadybugBackend) -> None:
+        toc = get_document_toc(ingested_backend, "alpha.md")
+        parent = next(r for r in toc if r["title"] == "Alpha Guide")
+        output = read_section_content(ingested_backend, [parent["section_id"]])
+        assert "Install with pip" in output and "Run the CLI" in output
+        assert "Extra flags" not in output
+
+    def test_bounded_reader_continuation_does_not_skip_lines(
+        self, graph_backend: LadybugBackend, tmp_path: Path
+    ) -> None:
+        (tmp_path / "long.md").write_text("# Long\n" + "\n".join(f"Unique line {i}." for i in range(300)))
+        ingest_document_graph(graph_backend, DocumentGraphFactory(sources=[str(tmp_path)]))
+        sid = get_document_toc(graph_backend, "long.md")[0]["section_id"]
+        first = read_section_content(graph_backend, [sid], SectionReadOptions(max_lines=120))
+        second = read_section_content(graph_backend, [sid], SectionReadOptions(start_line=121, max_lines=120))
+        assert "start_line=121" in first
+        assert "L121: Unique line 119." in second
+        assert "L120:" not in second and "Unique line 120." not in first
+
+    def test_bounded_reader_can_continue_inside_long_single_line(
+        self, graph_backend: LadybugBackend, tmp_path: Path
+    ) -> None:
+        text = "| " + "x" * 20000 + " FINAL CELL |"
+        (tmp_path / "wide.md").write_text("# Wide\n\n" + text)
+        ingest_document_graph(graph_backend, DocumentGraphFactory(sources=[str(tmp_path)]))
+        sid = get_document_toc(graph_backend, "wide.md")[0]["section_id"]
+        output = read_section_content(graph_backend, [sid], SectionReadOptions(start_line=3, max_chars=1000))
+        import re
+
+        match = re.search(r"start_line=3, start_column=(\d+)", output)
+        assert match is not None
+        assert len(output) <= 1000
+        next_output = read_section_content(
+            graph_backend, [sid], SectionReadOptions(start_line=3, start_column=int(match[1]))
+        )
+        assert f"L3:C{match[1]}:" in next_output
+
+    def test_bounded_reader_rejects_out_of_range(self, ingested_backend: LadybugBackend) -> None:
+        sid = get_document_toc(ingested_backend, "alpha.md")[0]["section_id"]
+        with pytest.raises(ValueError, match="out of range"):
+            read_section_content(ingested_backend, [sid], SectionReadOptions(start_line=999))
+
+    def test_bounded_reader_shares_budget_across_requested_sections(self, ingested_backend: LadybugBackend) -> None:
+        import re
+
+        ids = [get_document_toc(ingested_backend, name)[0]["section_id"] for name in ("alpha.md", "beta.md")]
+        output = read_section_content(
+            ingested_backend, ids, SectionReadOptions(max_lines=3, max_chars=1000, include_children=False)
+        )
+        assert len(re.findall(r"^L\d", output, re.MULTILINE)) == 3
+        assert len(output) <= 1000 and re.search(r"(?:Also unread:|Unread sections:) 1", output)
+
+    def test_headingless_document_remains_navigable(self, graph_backend: LadybugBackend, tmp_path: Path) -> None:
+        import yaml
+
+        (tmp_path / "plain.md").write_text("a plain paragraph without a heading.\n\nanother source paragraph.")
+        ingest_document_graph(graph_backend, DocumentGraphFactory(sources=[str(tmp_path)]))
+        payload = yaml.safe_load(document_toc_yaml(graph_backend, "plain.md"))
+        root_id = payload["sections"][0]["id"]
+        assert "another source paragraph." in read_section_content(graph_backend, [root_id])
+
     def test_reconstruct_document_roundtrip(self, ingested_backend: LadybugBackend) -> None:
         text = reconstruct_document(ingested_backend, "alpha.md")
         assert text is not None
@@ -265,6 +329,14 @@ class TestDocumentGraphTools:
         output = list_tool.invoke({})
         assert "alpha.md" in output
         assert "beta.md" in output
+
+    def test_agent_section_tool_forwards_read_bounds(self, ingested_backend: LadybugBackend, temp_db_path: str) -> None:
+        from genai_graph.kg.query.document_graph_tools import create_document_graph_tools
+
+        sid = get_document_toc(ingested_backend, "alpha.md")[0]["section_id"]
+        tool = next(t for t in create_document_graph_tools(temp_db_path) if t.name == "get_section_content")
+        output = tool.invoke({"section_ids": sid, "max_lines": 2, "include_children": False})
+        assert "L2:" in output and "L3:" not in output and "PARTIAL" in output
 
     def test_drop_document_graph(self, ingested_backend: LadybugBackend) -> None:
         drop_document_graph(ingested_backend)

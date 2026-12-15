@@ -22,7 +22,7 @@ Folder ──CONTAINS──▶ Document ──HAS_SECTION──▶ MarkdownSecti
 | `Folder` | `folder_id` = `srcfold_<hash>` or `mdfold_<hash>` | A directory, a `.zip` archive, or a single file's parent — the base location documents are read from. `srcfold` when the folder holds non-Markdown sources, `mdfold` when it holds only Markdown. Carries `name`, `uri`, `kind`, `metadata` (a `MAP(STRING, STRING)`), and `_created_at`/`_updated_at`. |
 | `Document` | `content_hash` = `file_<hash>` (XXH3-64 of the raw file bytes) | Provenance anchor for everything derived from a file. Carries `filename`, `relative_path`, `path`, `mime_type`, `token_count`, `section_count`, `metadata` (a `MAP(STRING, STRING)`), `_created_at`/`_updated_at`, and (once summarized) a one-sentence `description` and a paragraph `summary`. |
 | `MarkdownSection` | `section_id` = `{content_hash}::{sequence}` | One heading-delimited section (heading line + body up to the next heading of any level). Every document has at least one section — a synthetic level-0 root section captures a heading-less document or its preamble. Carries `token_count` and, once summarized, `description` (always), `summary` (substantial sections only), `keywords` (3–7 search terms), and `summary_source`. |
-| `SectionChunk` | `chunk_id` derived from section and chunking policy | Text chunks are created without requiring embeddings. Optional record-aware backfill adds citable paragraph and table-row source spans; see [evidence.md](evidence.md). |
+| `SectionChunk` | `chunk_id` derived from section and chunking policy | Text chunks are created without requiring embeddings. Source spans remain available; the separate fact-extraction experiment is [on hold](../experiment/evidence/README.md). |
 
 Sections form a flat table with an explicit `parent_section_id` — the hierarchy is
 materialized entirely as `HAS_SUBSECTION` edges, so an agent (or a Cypher query)
@@ -277,7 +277,20 @@ the context window:
 2. `get_document_toc(document_id)` — the chosen document's section tree, each node with
    `id`, `title`, `description`, and `keywords`. `include_summaries=True` adds the paragraph
    summaries; `max_level` prunes depth on a very long document.
-3. `get_section_content(section_ids)` — the actual Markdown text (with line pagination support)
+3. `get_section_content(section_ids)` — bounded, numbered source text (120 lines / 12,000 characters shared across requested sections by default).
+
+Agent reads use 1-based, section-relative `start_line`, `max_lines`, and
+`start_column`. `PARTIAL` explicitly reports unread content and the next call;
+`start_column` makes even a single oversized spreadsheet row fully readable.
+Limits are capped at 240 lines and 16,000 characters. Short H1 introductions
+can include direct children within the same shared budget; disable with
+`include_children=False`. Each returned section keeps its own ID and line numbers.
+Use `Lines A-B` summaries from the TOC to jump to a relevant range rather than
+paging from the beginning. Source cautions must be checked before using a file.
+
+The Python `get_section_content(backend, ids)` helper remains an unbounded raw
+source API for reconstruction/export. Agent tools use the bounded
+`read_section_content` helper instead; source storage is unchanged.
    for the specific sections the agent picked.
 4. `search_sections(query, mode="hybrid")` — hybrid BM25 full-text + vector similarity search
    over section titles, text, summaries, and extracted keywords.

@@ -106,6 +106,24 @@ def merge_outline(raw: str, outline: DocumentOutline, algo_headings: list[tuple[
         ``summary_source='llm'``; undescribed sections and the synthetic root do not.
     """
     n_entries = len(outline.sections)
+    entries_by_line = {heading[2]: entry for heading, entry in zip(algo_headings, outline.sections, strict=False)}
+
+    def attach_ranges(sections: list[FlatSection]) -> list[FlatSection]:
+        for section in sections:
+            if section.level == 0:
+                parts = outline.root_parts
+                if not algo_headings:
+                    section.description = outline.document_description
+                    section.summary = outline.document_summary
+                    section.summary_source = "llm"
+            else:
+                entry = entries_by_line.get(section.line_start)
+                parts = entry.parts if entry else []
+            if parts:
+                ranges = "\n".join(f"Lines {p.line_start}-{p.line_end}: {p.summary}" for p in parts)
+                section.summary = ((section.summary + "\n") if section.summary else "") + ranges
+                section.summary_source = "llm"
+        return sections
 
     # Fast path: aligned outline (one entry per detected heading, in order).
     # The detected title/level is authoritative; attach LLM desc/summary by index.
@@ -123,7 +141,10 @@ def merge_outline(raw: str, outline: DocumentOutline, algo_headings: list[tuple[
                 section.keywords = list(entry.keywords)
             if entry.description or entry.summary:
                 section.summary_source = "llm"
-        return sections
+        return attach_ranges(sections)
+
+    if not algo_headings and not outline.sections:
+        return attach_ranges(slice_sections(raw, []))
 
     # Fallback: title-anchored reconciliation for unaligned / hand-crafted outlines.
     lines = raw.splitlines()
@@ -199,4 +220,4 @@ def merge_outline(raw: str, outline: DocumentOutline, algo_headings: list[tuple[
             n_entries,
         )
 
-    return sections
+    return attach_ranges(sections)

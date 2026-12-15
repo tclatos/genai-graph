@@ -77,6 +77,21 @@ This navigation eliminates vector drift and enables 100% verifiable citations.
 
 ## 4. Hybrid Search with Dynamic Query Relaxation
 
+### Bounded source navigation
+
+Navigation summaries and original evidence are distinct. Small mixed tables and
+prose/Q&A tables are summarized as text; only large numeric grids are sampled for
+routing. Long narrative sections retain deterministic line-range summaries inside
+their existing `summary` property. No extracted fact nodes are required.
+
+The agent-facing section reader shares a line/character budget across sections,
+numbers original lines, and returns explicit continuation coordinates, including
+columns for oversized single lines. A short H1 introduction may bring direct
+children within that same budget. Internal reconstruction APIs remain unbounded.
+Source-validity notices are surfaced in both section and document summaries;
+they are not an automatic exclusion policy. See the
+[decomposition guide](../document-decomposition-guide.md) for thresholds and limits.
+
 When exact section titles are unknown, `genai-graph` provides hybrid full-text (BM25) and semantic vector search via `search_sections`:
 - **Snowball Stemming**: Query and document tokens are stemmed using the Snowball algorithm, ensuring inflected forms (e.g. *investing*, *investments*, *investor*) match reliably.
 - **Dynamic Query Relaxation**: If a multi-term boolean query yields zero results, the engine automatically relaxes restrictive constraints, falling back to soft disjunction with term re-weighting.

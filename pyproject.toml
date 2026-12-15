@@ -159,6 +159,7 @@ exclude = ["genai_graph/skills"]
 builtins = ["ic", "debug"]
 line-length = 120          # default is 88
 exclude = [
+    "experiment/",
     "notebooks/", # Jupyter notebooks (may have parse errors / out-of-order cells)
     ".venv/",
 ]
@@ -230,7 +231,7 @@ convention = "google"
 [tool.ty]
 # Type checker: run with `just ty` (or `uv run ty check`).
 [tool.ty.src]
-exclude = [".venv", "tests"]
+exclude = [".venv", "tests", "experiment"]
 
 [tool.ty.environment]
 python-version = "3.12"
@@ -241,6 +242,7 @@ pythonPlatform = "Linux"
 reportTypedDictNotRequiredAccess = false # Avoid warnings in LangGraph
 
 [tool.pytest.ini_options]
+norecursedirs = ["experiment", ".venv", ".git"]
 testpaths = ["tests/unit_tests", "tests/integration_tests"]
 python_files = ["test_*.py", "*_test.py"]
 beartype_packages = [

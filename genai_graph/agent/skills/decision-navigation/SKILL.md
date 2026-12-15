@@ -26,6 +26,8 @@ full text as an **evidence pack** with per-section relevance scores.
    "[text omitted: N chars over pack budget]" were selected but not inlined — fetch
    exactly those with `get_section_content(section_ids=...)`. Never re-read an evicted
    pack through `read_file`; that multiplies tokens per page.
+   Section reads are bounded: follow `PARTIAL` line/column continuation when needed,
+   or use a TOC summary's `Lines A-B` coordinates to read the relevant range directly.
 5. **Fall back to the graph tools when the pack is insufficient.** If the pack (still)
    reports `low_confidence: true`, `navigation failed`, or simply does not contain the
    content you need, navigate yourself with the classic loop: `list_documents` /

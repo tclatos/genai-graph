@@ -2033,12 +2033,40 @@ def _tool_error(exc: Exception) -> str:
     return f"Error: {type(exc).__name__}: {exc}"
 
 
+def scoped_folder_id(backend: KgBackend, folder_ref: str | None, scope_folder_id: str | None) -> str | None:
+    """Resolve *folder_ref* inside the tool scope.
+
+    Without a scope this is :func:`resolve_folder_id` (None meaning the whole corpus). With a
+    scope, an omitted reference (including the literal strings ``"None"``/``"null"`` that LLMs
+    emit) defaults to the scope, and a folder outside the scope's subtree is refused.
+
+    Raises:
+        DocumentGraphError: The reference matches no folder, or a folder outside the scope.
+    """
+    if folder_ref is not None and folder_ref.strip().casefold() in {"", "none", "null"}:
+        folder_ref = None
+    if folder_ref is None:
+        return scope_folder_id
+    resolved = resolve_folder_id(backend, folder_ref)
+    if resolved is None:
+        hint = (
+            "Omit folder_id to use the current scope." if scope_folder_id else "Omit folder_id to cover every document."
+        )
+        raise DocumentGraphError(f"No folder found matching {folder_ref!r}. {hint}")
+    if scope_folder_id and scope_folder_id not in {row["folder_id"] for row in get_folder_path(backend, resolved)}:
+        raise DocumentGraphError(
+            f"Folder {folder_ref!r} is outside this agent's scope ({scope_folder_id}). Omit folder_id to use it."
+        )
+    return resolved
+
+
 def create_document_graph_tools(
     db_path: str,
     *,
     embeddings_id: str | None = None,
     max_image_queries: int = 3,
     trimming_feedback: str = "aggregate_notice",
+    scope_folder_id: str | None = None,
 ) -> list[BaseTool]:
     """Build the LangChain tools an agent uses to navigate a Document Graph.
 
@@ -2050,6 +2078,9 @@ def create_document_graph_tools(
         trimming_feedback: How security trimming is communicated to the agent:
             'zero_knowledge' (silent omission), 'aggregate_notice' (summary note),
             or 'placeholder' (restricted placeholder rows).
+        scope_folder_id: Resolved folder id the tools are pinned to. Folder-level tools default to
+            it and refuse folders outside its subtree, so sub-agents that never saw the scoped
+            system prompt cannot read another corpus (e.g. another customer's RFQ).
 
     Returns:
         ``[get_folder_toc, get_document_toc, get_section_content, search_sections, query_image, list_documents]`` tools.
@@ -2066,9 +2097,9 @@ def create_document_graph_tools(
         try:
             backend = _connect(db_path)
             ctx = get_active_user_context()
-            rows = list_documents(backend, user_context=ctx)
+            rows = list_documents(backend, folder_id=scope_folder_id, user_context=ctx)
             total_rows = (
-                list_documents(backend, user_context=UserContext(is_admin=True))
+                list_documents(backend, folder_id=scope_folder_id, user_context=UserContext(is_admin=True))
                 if trimming_feedback != "zero_knowledge"
                 else rows
             )
@@ -2105,9 +2136,7 @@ def create_document_graph_tools(
         try:
             backend = _connect(db_path)
             ctx = get_active_user_context()
-            resolved = resolve_folder_id(backend, folder_id) if folder_id else None
-            if folder_id and resolved is None:
-                return f"No folder found matching {folder_id!r}. Omit folder_id to list every ingested document."
+            resolved = scoped_folder_id(backend, folder_id, scope_folder_id)
             return folder_toc_yaml(backend, resolved, user_context=ctx)
         except Exception as exc:
             return _tool_error(exc)
@@ -2200,8 +2229,8 @@ def create_document_graph_tools(
                     f_id = n_id
                 elif node_type == "document":
                     d_id = n_id
-            if f_id:
-                f_id = resolve_folder_id(backend, f_id)
+            if f_id or scope_folder_id:
+                f_id = scoped_folder_id(backend, f_id, scope_folder_id)
             if d_id:
                 d_id = _resolve_content_hash(backend, d_id)
             rows = search_sections(

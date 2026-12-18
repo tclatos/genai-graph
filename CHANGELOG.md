@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — [Semantic V
 
 ## [Unreleased]
 
+### Fixed
+
+- **Document-graph folder scope is enforced by the tools:** a `folder_id` given to
+  `create_docgraph_agent` now pins `create_document_graph_tools(scope_folder_id=...)`
+  (and the decision-navigation tools) to that folder subtree. Previously only the
+  system prompt was scoped, so deep-agent sub-agents could read other folders of a
+  shared graph (seen as one RFQ summary citing another customer's documents). Agent
+  prompts also state that source documents live only in the graph, discouraging
+  file-tool path guessing.
+
 ### Added
 
 - **Content-aware document navigation:** prose/Q&A and small tables retain their

@@ -108,6 +108,12 @@ deep agent on first use. Stream a one-shot turn with `run_docgraph_agent`, or ru
 an interactive REPL with
 `genai_tk.agents.harness.chat_repl.run_chat_repl(harness)`.
 
+When `folder_id` is given, the scope is enforced by the **tools**, not only by
+the system prompt: `create_document_graph_tools(..., scope_folder_id=...)`
+restricts TOC, search and section reads to that folder subtree. This matters
+because deep-agent sub-agents never see the scoped system prompt — before this,
+a summary sub-agent could browse every opportunity in a shared graph.
+
 ## CLI
 
 ```bash

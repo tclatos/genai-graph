@@ -330,6 +330,24 @@ class TestDocumentGraphTools:
         assert "alpha.md" in output
         assert "beta.md" in output
 
+    def test_scoped_tools_cannot_reach_other_folders(
+        self, graph_backend: LadybugBackend, temp_db_path: str, tmp_path: Path
+    ) -> None:
+        """Tools pinned to one folder keep omitted or foreign folder ids inside that scope."""
+        from genai_graph.kg.query.document_graph_tools import create_document_graph_tools
+
+        for name, text in (("a", DOC_ALPHA), ("b", DOC_BETA)):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / f"{name}.md").write_text(text, encoding="utf-8")
+        ingest_document_graph(graph_backend, DocumentGraphFactory(sources=[str(tmp_path / "a"), str(tmp_path / "b")]))
+        folder_a = next(r["folder_id"] for r in list_documents(graph_backend) if r["filename"] == "a.md")
+        folder_b = next(r["folder_id"] for r in list_documents(graph_backend) if r["filename"] == "b.md")
+        tools = {t.name: t for t in create_document_graph_tools(temp_db_path, scope_folder_id=folder_a)}
+
+        assert "b.md" not in tools["list_documents"].invoke({})
+        assert tools["search_sections"].invoke({"query": "connectors", "folder_id": "None"}).startswith("No sections")
+        assert "outside this agent's scope" in tools["get_folder_toc"].invoke({"folder_id": folder_b})
+
     def test_agent_section_tool_forwards_read_bounds(self, ingested_backend: LadybugBackend, temp_db_path: str) -> None:
         from genai_graph.kg.query.document_graph_tools import create_document_graph_tools
 

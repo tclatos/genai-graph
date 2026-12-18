@@ -31,7 +31,12 @@ from loguru import logger
 
 from genai_graph.agent.decision_navigator import DecisionNavigator, DecisionNavigatorConfig
 from genai_graph.agent.docgraph_agent import resolve_db_path
-from genai_graph.kg.query.document_graph_tools import create_document_graph_tools
+from genai_graph.kg.connections import get_connection
+from genai_graph.kg.query.document_graph_tools import (
+    DocumentGraphError,
+    create_document_graph_tools,
+    scoped_folder_id,
+)
 
 if TYPE_CHECKING:
     from langchain_core.tools import BaseTool
@@ -62,6 +67,7 @@ def create_decision_navigation_tools(
     profile: str = "default",
     embeddings_id: str | None = None,
     max_image_queries: int = 3,
+    scope_folder_id: str | None = None,
     **navigator_config: Any,
 ) -> list[BaseTool]:
     """Build the decision-navigated toolset: ``navigate_folder`` + fallback graph tools.
@@ -74,6 +80,8 @@ def create_decision_navigation_tools(
         embeddings_id: Embeddings model id enabling the hybrid ``search_sections``
             fallback mode.
         max_image_queries: Maximum ``query_image`` VLM calls allowed per turn.
+        scope_folder_id: Resolved folder id every tool is pinned to (see
+            :func:`genai_graph.kg.query.document_graph_tools.create_document_graph_tools`).
         **navigator_config: Everything else maps onto :class:`DecisionNavigatorConfig`
             fields (``decision_model``, ``beam_width``, ``top_r_sections``,
             ``min_confidence``, ``max_depth``, ``candidate_cap``, ``prefilter``,
@@ -119,6 +127,13 @@ def create_decision_navigation_tools(
             hints: Optional refinement hints describing what a previous pack was
                 missing; they re-weight the next navigation pass.
         """
+        if scope_folder_id:
+            try:
+                folder_id = scoped_folder_id(get_connection(resolved_db), folder_id, scope_folder_id)
+            except DocumentGraphError as exc:
+                return f"Error: {exc}"
+        elif folder_id is not None and folder_id.strip().casefold() in {"", "none", "null"}:
+            folder_id = None
         attempts = max(1, navigator.config.retries + 1)
         last_error: Exception | None = None
         for attempt in range(1, attempts + 1):
@@ -152,6 +167,6 @@ def create_decision_navigation_tools(
         )
 
     fallback_tools = create_document_graph_tools(
-        resolved_db, embeddings_id=embeddings_id, max_image_queries=max_image_queries
+        resolved_db, embeddings_id=embeddings_id, max_image_queries=max_image_queries, scope_folder_id=scope_folder_id
     )
     return [_navigate_folder, *fallback_tools]

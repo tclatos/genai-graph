@@ -24,7 +24,8 @@ from typing import Any
 from langchain_core.tools import BaseTool
 from loguru import logger
 
-from genai_graph.kg.backend import LadybugBackend
+from genai_graph.kg.backend import KgBackend
+from genai_graph.kg.connections import get_connection
 from genai_graph.kg.query.document_graph_tools import (
     DocumentGraphError,
     create_document_graph_tools,
@@ -90,10 +91,16 @@ def resolve_db_path(db_path: str | None = None, profile: str = "default") -> str
 
 
 def create_document_graph_tools_from_config(
-    db_path: str | None = None, *, profile: str = "default", embeddings_id: str | None = None
+    db_path: str | None = None,
+    *,
+    profile: str = "default",
+    embeddings_id: str | None = None,
+    scope_folder_id: str | None = None,
 ) -> list[BaseTool]:
     """Build the navigation tools, resolving *db_path* from config when omitted."""
-    return create_document_graph_tools(resolve_db_path(db_path, profile=profile), embeddings_id=embeddings_id)
+    return create_document_graph_tools(
+        resolve_db_path(db_path, profile=profile), embeddings_id=embeddings_id, scope_folder_id=scope_folder_id
+    )
 
 
 def create_docgraph_tools(
@@ -157,6 +164,8 @@ Rules:
 - Ground every claim in section text you actually read.
 - Never invent content that is not in the graph. If information is genuinely
   absent, say so explicitly.
+- Source documents live ONLY in the graph. File tools (ls/grep/glob/read_file)
+  see skill docs, never the documents: do not build paths from folder ids.
 - Return your analysis as your message. Do NOT use write_file/edit_file — the
   caller persists the report.{target}
 """
@@ -209,6 +218,8 @@ Rules:
 - If a tool returns "No ... found", try another tool or keyword — never guess.
 - Never invent content that is not in the graph. If information is genuinely
   absent, say so explicitly.
+- Source documents live ONLY in the graph. File tools (ls/grep/glob/read_file)
+  see skill docs, never the documents: do not build paths from folder ids.
 - Return your analysis as your message. Do NOT use write_file/edit_file — the
   caller persists the report.{target}
 """
@@ -217,7 +228,7 @@ Rules:
     return prompt
 
 
-def _resolve_folder(backend: LadybugBackend, folder_ref: str | None) -> tuple[str | None, str | None]:
+def _resolve_folder(backend: KgBackend, folder_ref: str | None) -> tuple[str | None, str | None]:
     """Resolve a folder reference to (folder_id, folder_name); (None, None) when omitted."""
     if not folder_ref:
         return None, None
@@ -280,12 +291,9 @@ def prepare_docgraph_profile(
     folder_resolved_id: str | None = None
     folder_name: str | None = None
     if folder_id:
-        backend = LadybugBackend()
-        backend.connect(resolved_db)
-        try:
-            folder_resolved_id, folder_name = _resolve_folder(backend, folder_id)
-        finally:
-            backend.close()
+        # Shared per-thread connection: a private read-write Database would collide with the
+        # other handles of this process (e.g. parallel agents built in one flow).
+        folder_resolved_id, folder_name = _resolve_folder(get_connection(resolved_db), folder_id)
 
     profile.system_prompt = build_docgraph_system_prompt(
         folder_resolved_id, folder_name, base=profile.system_prompt, navigation=navigation
@@ -394,6 +402,12 @@ def create_docgraph_agent(
         extra_skill_dirs=extra_skill_dirs,
         navigation=navigation,
     )
+    scope_folder_id: str | None = None
+    if folder_id:
+        # Pin the tools, not only the prompt: sub-agents never see the scoped system prompt.
+        scope_folder_id, _ = _resolve_folder(
+            get_connection(resolve_db_path(db_path, profile=docgraph_profile)), folder_id
+        )
     if navigation == "decision":
         # Imported lazily: decision_navigation imports resolve_db_path from this
         # module, so a module-level import would be circular.
@@ -401,12 +415,18 @@ def create_docgraph_agent(
 
         tools = list(
             create_decision_navigation_tools(
-                db_path, profile=docgraph_profile, embeddings_id=embeddings_id, **(navigation_config or {})
+                db_path,
+                profile=docgraph_profile,
+                embeddings_id=embeddings_id,
+                scope_folder_id=scope_folder_id,
+                **(navigation_config or {}),
             )
         )
     else:
         tools = list(
-            create_document_graph_tools_from_config(db_path, profile=docgraph_profile, embeddings_id=embeddings_id)
+            create_document_graph_tools_from_config(
+                db_path, profile=docgraph_profile, embeddings_id=embeddings_id, scope_folder_id=scope_folder_id
+            )
         )
     if extra_tools:
         tools.extend(extra_tools)

@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import pandas as pd
 
 # Process-wide lock serializing native extension INSTALL/LOAD calls.
@@ -35,6 +37,64 @@ _EXTENSION_LOCK = threading.RLock()
 # Cypher reads remain fully concurrent.
 _NATIVE_CALL_LOCK = threading.RLock()
 _CALL_RE = re.compile(r"\bCALL\b", re.IGNORECASE)
+
+
+# Process-wide registry of shared read-write Ladybug databases (see ``shared_database``).
+_SHARED_DATABASES: dict[str, Any] = {}
+_SHARED_LOCK = threading.Lock()
+
+
+def _database_key(connection_string: str) -> str:
+    if connection_string == ":memory:":
+        return connection_string
+    return str(Path(connection_string).expanduser().resolve())
+
+
+@contextlib.contextmanager
+def shared_database(connection_string: str, *, enable_multi_writes: bool = True) -> Iterator[Any]:
+    """Own one read-write Ladybug ``Database`` that every ``connect`` in the process attaches to.
+
+    Ladybug allows a single read-write ``Database`` per file per process, but many
+    connections on it (with ``enable_multi_writes`` for concurrent write transactions).
+    Inside this context, ``LadybugBackend.connect(path)`` for the same file — from any
+    thread or library — takes a fresh ``Connection`` on the shared database instead of
+    opening a second ``Database``, so worker threads can run whole pipelines in parallel.
+
+    Args:
+        connection_string: Path of the ``.lbdb`` database file.
+        enable_multi_writes: Allow concurrent write transactions from several connections.
+
+    Yields:
+        The shared ``ladybug.Database``.
+
+    Example:
+        ```python
+        with shared_database("data/kg/rfq_tree.db"):
+            with ThreadPoolExecutor(2) as pool:
+                list(pool.map(run_pipeline, ["karcher", "carrier"]))
+        ```
+    """
+    import ladybug
+
+    key = _database_key(connection_string)
+    with _SHARED_LOCK:
+        if key in _SHARED_DATABASES:
+            raise RuntimeError(f"Database {key} is already shared in this process")
+        database = ladybug.Database(connection_string, enable_multi_writes=enable_multi_writes)
+        _SHARED_DATABASES[key] = database
+    try:
+        yield database
+    finally:
+        with _SHARED_LOCK:
+            _SHARED_DATABASES.pop(key, None)
+        with contextlib.suppress(Exception):
+            database.close()
+
+
+def shared_database_for(connection_string: str) -> Any | None:
+    """Return the shared ``Database`` registered for a file, if any."""
+    with _SHARED_LOCK:
+        return _SHARED_DATABASES.get(_database_key(connection_string))
 
 
 class QueryExecutor(ABC):
@@ -275,8 +335,14 @@ class LadybugBackend(KgBackend):
         """
         import ladybug
 
-        self.db = ladybug.Database(connection_string, enable_multi_writes=enable_multi_writes, read_only=read_only)
-        self.conn = ladybug.Connection(self.db)
+        shared = shared_database_for(connection_string)
+        if shared is not None:
+            # A process-wide shared Database owns the file (``shared_database``): take a
+            # connection on it rather than failing to open a second read-write handle.
+            self.attach(shared)
+        else:
+            self.db = ladybug.Database(connection_string, enable_multi_writes=enable_multi_writes, read_only=read_only)
+            self.conn = ladybug.Connection(self.db)
         self._loaded_extensions.clear()
         self.__dict__.pop("_docgraph_col_cache", None)
         self.__dict__.pop("_docgraph_rel_cache", None)

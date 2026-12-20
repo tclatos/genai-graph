@@ -223,3 +223,29 @@ class TestDeleteBackendStorage:
         )
         backend_mod.delete_backend_storage_from_config()  # must not raise
         assert not wal_file.exists()
+
+
+def test_shared_database_lets_threads_write_concurrently(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    import ladybug
+
+    from genai_graph.kg.backend import shared_database
+
+    db_file = str(tmp_path / "shared.db")
+
+    def write(worker: int) -> None:
+        backend = LadybugBackend()
+        backend.connect(db_file)
+        for item in range(20):
+            backend.execute("CREATE (:Item {worker: $w, n: $n})", {"w": worker, "n": item})
+        backend.close()
+
+    with shared_database(db_file) as database:
+        ladybug.Connection(database).execute(
+            "CREATE NODE TABLE Item(id SERIAL, worker INT64, n INT64, PRIMARY KEY(id))"
+        )
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(write, range(3)))
+        result = ladybug.Connection(database).execute("MATCH (i:Item) RETURN count(i)")
+        assert result.get_next()[0] == 60

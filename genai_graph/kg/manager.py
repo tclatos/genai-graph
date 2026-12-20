@@ -133,7 +133,7 @@ class KgManager(BaseModel):
             # construction time so factories resolve them on demand via resolve_config_path().
             from omegaconf import OmegaConf
 
-            _merged = OmegaConf.merge(cfg.root, cfg.selected or {})
+            _merged = cfg.merged_view()
             _kg_node = OmegaConf.select(_merged, "kg_configs", default=None)
             raw_configs: dict[str, Any] = (
                 cast(

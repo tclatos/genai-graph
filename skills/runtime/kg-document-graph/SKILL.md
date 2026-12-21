@@ -92,6 +92,8 @@ markdownization, entity extraction, and the document graph into **one** database
 
 1. Optionally markdownize `sources` (PPT/PDF/… or pre-existing Markdown) via
    `genai_tk.workflow.markdownize.markdownize_flow`.
+   The opt-in `auto_pdf` profile selects a configured PDF converter after content sampling;
+   its default candidates can send documents to Mistral OCR. Existing profiles are unchanged.
 2. Run each configured entity `factories` (e.g. a `MarkdownBamlFactory` subclass) into one
    KG named `kg_name`.
 3. Optionally ingest the `Folder → Document → MarkdownSection` graph over the same Markdown

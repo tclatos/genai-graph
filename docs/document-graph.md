@@ -121,6 +121,8 @@ database:
 
 1. Optionally markdownize `sources` (PPT/PDF/… or pre-existing Markdown — already-
    Markdown files are copied through unchanged) via `genai_tk.workflow.markdownize.markdownize_flow`.
+   The opt-in `auto_pdf` profile samples PDF content and chooses a configured converter.
+   Its default policy may send PDFs to Mistral OCR; existing profiles remain unchanged.
 2. Run each configured entity `factory` (e.g. a `MarkdownBamlFactory` subclass) into
    a single KG named `kg_name`.
 3. Optionally ingest the `Folder → Document → MarkdownSection` graph over the same

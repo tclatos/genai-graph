@@ -17,6 +17,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — [Semantic V
 
 ### Added
 
+- **Opt-in `auto_pdf` markdownize profile:** routes PDFs by sampled content using configured
+  converter capabilities. The existing `docling` name remains an alias of the explicitly
+  named `docling_ocr_images` instance. The default policy can send PDFs to Mistral OCR.
 - **Content-aware document navigation:** prose/Q&A and small tables retain their
   content in outline input; only large numeric grids are sampled. Long narrative
   sections gain deterministic line-range summaries and explicit source-validity

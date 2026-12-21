@@ -3,6 +3,7 @@ markdownize_converters:
   markitdown:
     class: genai_tk.extra.markdownize.markitdown_converter.MarkItDownConverter
     params: {}
+    capabilities: {text: true, layout: false, tables: false, ocr: false, images: false, external: false}
   messy_xls: &messy_xls
     class: genai_tk.extra.markdownize.excel_converter.MessyExcelConverter
     params: {}
@@ -13,6 +14,7 @@ markdownize_converters:
     params: {}
   mistral_ocr: &mistral_ocr
     class: genai_tk.extra.markdownize.mistral_ocr_converter.MistralOCRConverter
+    capabilities: {text: true, layout: true, tables: true, ocr: true, images: false, external: true}
     params:
       model: mistral-ocr-latest
       batch_size: 100
@@ -22,14 +24,27 @@ markdownize_converters:
       images_dir: images
   # Alias of mistral_ocr
   mistral: *mistral_ocr
-  docling:
+  docling_ocr_images: &docling_ocr_images
     class: genai_tk.extra.markdownize.docling_converter.DoclingConverter
+    capabilities: {text: true, layout: true, tables: true, ocr: true, images: true, external: false}
     params:
       ocr_engine: easyocr
       tableformer_mode: fast
       extract_images: true
       image_min_size: 150
       images_dir: images
+  docling: *docling_ocr_images
+  docling_no_ocr_no_images:
+    class: genai_tk.extra.markdownize.docling_converter.DoclingConverter
+    capabilities: {text: true, layout: true, tables: true, ocr: false, images: false, external: false}
+    params:
+      ocr_engine: none
+      extract_images: false
+  auto_pdf:
+    class: genai_tk.extra.markdownize.auto_pdf_converter.AutoPdfConverter
+    params:
+      candidates: [markitdown, docling_no_ocr_no_images, mistral_ocr]
+      sample_limit: 10
   lighton_ocr: &lighton_ocr
     class: genai_tk.extra.markdownize.lighton_ocr_converter.LightOnOCRConverter
     params:
@@ -50,6 +65,15 @@ markdownize_converters:
 # Projects may add or override profiles under a top-level `markdownize_profiles` config key;
 # those entries take precedence over the built-ins of the same name.
 markdownize_profiles:
+  auto_pdf:
+    rules:
+      - pathspec: "**/*.{xlsx,xls,ods,xlsb,xlsm}"
+        converter: messy_xls
+      - pathspec: "**/*.pdf"
+        converter: auto_pdf
+      - pathspec: "**/*"
+        converter: markitdown
+
   fast:
     rules:
       - pathspec: "**/*.{xlsx,xls,ods}"

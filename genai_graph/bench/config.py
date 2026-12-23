@@ -51,6 +51,9 @@ class DocGraphPathsConfig(BaseModel):
     markdown_dir: str = "data/markdown_multi"
     kg_db: str = "data/kg/bench.db"
     saved_markdown_dir: str = "~/OneDrive/prj/bench/markdown"
+    # Content-addressed outline/summary cache. When unset, builds use `<db stem>_outlines/`;
+    # set it to share LLM outlines across several databases (e.g. one DB per partition).
+    outline_cache_dir: str | None = None
 
     model_config = {"arbitrary_types_allowed": True, "populate_by_name": True}
 
@@ -134,6 +137,8 @@ class DocGraphProfileConfig(ProfiledConfig):
         self.paths.markdown_dir = _abs(self.paths.markdown_dir)
         self.paths.kg_db = _abs(self.paths.kg_db)
         self.paths.saved_markdown_dir = _abs(self.paths.saved_markdown_dir)
+        if self.paths.outline_cache_dir:
+            self.paths.outline_cache_dir = _abs(self.paths.outline_cache_dir)
 
 
 # ---------------------------------------------------------------------------

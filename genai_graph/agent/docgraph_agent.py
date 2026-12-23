@@ -41,9 +41,20 @@ DEFAULT_PROFILE = "docgraph"
 _PACKAGE_SKILLS_DIR = str(Path(__file__).resolve().parent / "skills")
 
 
-def find_docgraph_db_path(profile: str = "default") -> str | None:
-    """Resolve database path from ``docgraph.<profile>.paths.kg_db``, ``graph_db.default``, or ``paths.kg_db``."""
+def find_docgraph_db_path(profile: str = "default", partition: str | None = None) -> str | None:
+    """Resolve the database from config.
+
+    Order: ``graph_topology`` (``default`` profile only, see `resolve_db_path`),
+    ``docgraph.<profile>.paths.kg_db``, ``graph_db.default``, then ``paths.kg_db``.
+    """
     from genai_tk.config_mgmt.file_patterns import resolve_config_path
+
+    if profile == "default":
+        from genai_graph.kg.topology import resolve_topology_db
+
+        topo_db = resolve_topology_db(partition)
+        if topo_db:
+            return topo_db
 
     # 1. Profiled DocGraph config (`docgraph` section via ConfigModel)
     try:
@@ -71,8 +82,14 @@ def find_docgraph_db_path(profile: str = "default") -> str | None:
     return None
 
 
-def resolve_db_path(db_path: str | None = None, profile: str = "default") -> str:
-    """Return *db_path* or the configured ``docgraph.<profile>.paths.kg_db`` / ``graph_db.default``.
+def resolve_db_path(db_path: str | None = None, profile: str = "default", partition: str | None = None) -> str:
+    """Return *db_path* or the configured database for *profile* / *partition*.
+
+    For the ``default`` profile a configured ``graph_topology`` wins: the partition
+    database (``partition`` or the context partition, see
+    ``genai_graph.kg.topology.use_partition``) in ``per_partition`` mode, the reference
+    database when no partition is bound, or ``single_db`` in ``single`` mode. Otherwise
+    ``docgraph.<profile>.paths.kg_db`` / ``graph_db.default`` apply.
 
     Raises:
         DocumentGraphError: When no path is given and no default is configured.
@@ -80,7 +97,7 @@ def resolve_db_path(db_path: str | None = None, profile: str = "default") -> str
     if db_path:
         return db_path
 
-    resolved = find_docgraph_db_path(profile)
+    resolved = find_docgraph_db_path(profile, partition=partition)
     if resolved:
         return resolved
 

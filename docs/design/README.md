@@ -18,6 +18,7 @@ The core architecture is presented in a didactic, numbered sequence designed for
 | **06** | [06_decision_model_navigation.md](06_decision_model_navigation.md) | **Decision-Model Navigation (DecisionRAG)**: LLM-free document/section navigation via shared-context decision-model scoring (Clef-flash), budgeted evidence packs, tool-factory configuration, and per-run navigation telemetry. |
 | **07** | [07_kg_backend_abstraction.md](07_kg_backend_abstraction.md) | **KG Backend Abstraction & Neo4j**: capability protocols (introspector, index manager, transactions), per-thread connection lifecycle (`kg.connections`), Neo4j index/DDL mapping, and a phased migration path. |
 | **08** | [08_linkml_metamodels_and_kg_factory.md](08_linkml_metamodels_and_kg_factory.md) | **LinkML Metamodels, Declarative KG Compilation & Ontology Alignment**: 3-layer LinkML contracts (`kg_annotations.yaml`), 5-pass `LinkMLSchemaCompiler`, 4-stage `LinkMLGraphFactory`, vectorized PyArrow edge merging, the Meet-in-the-Middle ("Diamond") ontology alignment architecture, and `linkml-map` integration. |
+| **09** | [09_graph_topology_and_partitioning.md](09_graph_topology_and_partitioning.md) | **Graph Topology & Partitioning**: one database per partition (e.g. per opportunity) or one single database, scope-aware schema (`partition` / `shared`), immutable versioned Parquet reference bundles pinned per database (`GraphMeta`), partition bundles queried as a DuckDB deal lake, `assemble_single`, and `cli graph topology`. |
 
 ---
 

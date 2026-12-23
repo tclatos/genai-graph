@@ -37,6 +37,7 @@ below. The two bundles are designed to be loaded together — see
 | Querying / Cypher agents | `docs/kg_explorer.md`, `docs/document-graph.md` | `genai_graph/kg/query/` | `kg-query` |
 | Neo4j import | `docs/graph-authoring-patterns.md` (Pattern 3) | `genai_graph/neo4j_import/` | `kg-neo4j-import` |
 | KG workflows | `docs/workflows.md`, `docs/prefect_dag_pipeline.md` | `genai_graph/orchestration/` | `kg-workflows` |
+| Topology / partitions (DB per partition, reference bundles, lake) | `docs/design/09_graph_topology_and_partitioning.md` | `genai_graph/kg/topology.py`, `genai_graph/kg/graph_bundle.py`, `genai_graph/kg/lake.py` | `kg-topology` |
 | Export / visualization | `docs/graph-definition-guide.md` (Visualise), `docs/graph_construction.md` | `genai_graph/kg/export/` | `kg-export` |
 | CLI (`cli kg` / `cli docgraph` / `cli neo4j`) | `docs/workflows.md` (CLI Reference), `docs/document-graph.md` | `genai_graph/core/commands_ekg.py`, `genai_graph/core/commands_docgraph.py`, `genai_graph/neo4j_import/commands.py` | `kg-cli` |
 | Streamlit KG Explorer | `docs/kg_explorer.md` | `genai_graph/webapp/`, `genai_graph/main/streamlit.py` | `kg-explorer` |

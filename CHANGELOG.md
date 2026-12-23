@@ -17,6 +17,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — [Semantic V
 
 ### Added
 
+- **Graph topology: one database per partition or one single database** (design:
+  [docs/design/09_graph_topology_and_partitioning.md](docs/design/09_graph_topology_and_partitioning.md)).
+  - A `graph_topology` config section chooses between `per_partition` (for example one
+    `graph.lbdb` per opportunity) and `single`.
+  - `resolve_db_path` / `find_docgraph_db_path` now resolve the database of the current partition.
+    The partition comes from `use_partition`, `set_partition`, `set_context_partition`, the
+    `@bind_partition` decorator, or `--partition` on every `cli graph` command.
+  - Shared reference data (catalogues, rules) is published once as immutable, versioned Parquet
+    *reference bundles* and copied into each database. Its version is pinned in a `GraphMeta` node
+    until an explicit `upgrade_reference`, so no source of truth is duplicated and each partition
+    keeps an audit trail.
+  - `GraphNode.scope` (`partition` / `shared`) is validated: edges may only go from partition data
+    to shared data.
+  - Partition bundles form a DuckDB *deal lake* for cross-partition analytics (`GraphTopology.lake()`).
+    `assemble_single` rebuilds a single database from all bundles.
+  - New `cli graph topology status|publish-reference|upgrade-reference|export|lake-sql|assemble`.
+  - New modules: `genai_graph.kg.topology`, `genai_graph.kg.graph_bundle`, `genai_graph.kg.lake`.
+- **Configurable outline cache:** `docgraph.<profile>.paths.outline_cache_dir` keeps the LLM outline
+  cache (keyed by content digest) outside the database directory, so it is shared across partitions.
 - **Graph inspection and BugScope:** `cli graph info` reports the resolved database
   path and node/relationship counts. `cli graph explorer` now launches the native
   BugScope application instead of the Docker-based Explorer, removing Docker-only

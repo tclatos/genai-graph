@@ -42,6 +42,7 @@ This folder organizes skills for agents working on the **genai-graph** library o
 | `kg-neo4j-import` | `docs/graph-authoring-patterns.md` (Pattern 3) | `genai_graph/neo4j_import/` | — |
 | `kg-workflows` | `docs/design/04_rule_selected_ingest_routing.md`, `docs/workflows.md` | `genai_graph/orchestration/` | `workflow-engine` |
 | `kg-export` | `docs/graph-definition-guide.md`, `docs/graph_construction.md` | `genai_graph/kg/export/` | — |
+| `kg-topology` | `docs/design/09_graph_topology_and_partitioning.md` | `genai_graph/kg/topology.py`, `graph_bundle.py`, `lake.py` | `configuration` |
 | `kg-cli` | `docs/design/05_mcp_and_agent_navigation.md`, `docs/workflows.md` | `genai_graph/core/commands_*.py` | `cli-and-scaffolding` |
 
 ## 3. Governance Skills (`skills/governance/`)

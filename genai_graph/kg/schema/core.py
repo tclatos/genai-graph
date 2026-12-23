@@ -21,6 +21,7 @@ from enum import Enum
 from typing import (
     TYPE_CHECKING,
     Any,
+    Literal,
     Union,
     get_args,
     get_origin,
@@ -166,6 +167,11 @@ class GraphNode(BaseModel):
 
     external: bool = False
     """True when this node's table is owned by an external / co-habiting factory (e.g. DocumentGraph)."""
+
+    scope: Literal["partition", "shared"] = "partition"
+    """``shared`` for reference tables published as versioned bundles and copied into every
+    partition database (see ``genai_graph.kg.topology``); edges may point from partition
+    tables to shared tables, never the other way."""
 
     json_fields: set[str] = Field(default_factory=set)
     """Field names serialized as JSON STRING columns in Ladybug and PyArrow."""
@@ -948,6 +954,20 @@ class GraphSchema(BaseModel):
                             f"Remove '{field_name}' from index_fields or promote it to a regular node field."
                         )
 
+        # Shared (reference) tables are copied into every partition database, so they must
+        # never point at partition-scoped tables.
+        scopes = {node.label: node.scope for node in self.nodes}
+        inverted = [
+            f"{rel.name} ({rel.from_node.label} -> {rel.to_node.label})"
+            for rel in self.relations
+            if scopes.get(rel.from_node.label) == "shared" and scopes.get(rel.to_node.label, "partition") == "partition"
+        ]
+        if inverted:
+            raise ValueError(
+                "Edges from shared to partition-scoped tables are not allowed (store a key on the "
+                f"partition side instead): {', '.join(inverted)}"
+            )
+
         # Extend warnings (don't replace, to preserve warnings from path deduction)
         self._warnings.extend(warnings_list)
 
@@ -992,6 +1012,7 @@ class GraphSchema(BaseModel):
             parts.append(
                 f"node:{node.label}|cls={node.node_class.__name__}|name={name_from}|key={key_from}"
                 f"|extras={extras}|idx={idx}|json={jf}|ec={ec}|ext={node.external}|desc={node.description}"
+                + ("|scope=shared" if node.scope == "shared" else "")
             )
 
         # Relations — sorted by (from, name, to)

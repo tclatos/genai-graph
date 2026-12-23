@@ -1,6 +1,6 @@
 ---
 name: kg-cli
-description: Add or modify the genai-graph CLI command groups — cli kg (create/info/schema/agent/cypher/query/view), cli graph (info/explorer/display/schema/query), cli docgraph (run/build/list/toc/cat/search/tui), and cli neo4j (analyze/convert/subset/import/query/info). Use when editing genai_graph/core/commands_*.py or genai_graph/neo4j_import/commands.py, adding a KG CLI subcommand, or wiring a command to the workflow engine.
+description: Add or modify the genai-graph CLI command groups — cli kg (create/info/schema/agent/cypher/query/view), cli graph (info/explorer/display/schema/query, topology status/publish-reference/upgrade-reference/export/lake-sql/assemble), cli docgraph (run/build/list/toc/cat/search/tui), and cli neo4j (analyze/convert/subset/import/query/info). Use when editing genai_graph/core/commands_*.py or genai_graph/neo4j_import/commands.py, adding a KG CLI subcommand, or wiring a command to the workflow engine.
 ---
 
 # GenAI Graph CLI
@@ -12,6 +12,7 @@ description: Add or modify the genai-graph CLI command groups — cli kg (create
 - `docs/graph_construction.md` — `cli kg` reference
 - `genai_graph/core/commands_ekg.py` — `KgCommands` (`cli kg`)
 - `genai_graph/core/commands_docgraph.py` — `DocGraphCommands` (`cli docgraph`)
+- `genai_graph/core/commands_topology.py` — `cli graph topology` sub-group (partition DBs, reference bundles, lake)
 - `genai_graph/neo4j_import/commands.py` — `Neo4jCommands` (`cli neo4j`)
 - `config/app_conf.yaml` — `cli.commands` registration list
 
@@ -61,6 +62,20 @@ cli graph schema --db path/to/db.db --output ./out.html
 cli graph schema --kg my_graph                      # visualize schema from KG config / manager
 cli graph query --db path/to/db.db                  # interactive Textual Cypher TUI
 cli graph query --db path/to/db.db -q "CALL show_tables() RETURN *" --batch  # batch Cypher query
+```
+
+Every `cli graph` command accepts `--partition P`: with a `graph_topology` config it opens the
+partition database (`<partition_root>/P/graph.lbdb`) instead of the default one.
+
+`cli graph topology` (`core/commands_topology.py`, design: `docs/design/09_graph_topology_and_partitioning.md`):
+
+```bash
+cli graph topology status                                  # mode, reference versions, partitions + pins
+cli graph topology publish-reference portfolio --version 2026-11-03   # shared tables -> Parquet bundle
+cli graph topology upgrade-reference presales_rules alko   # re-pin one partition (all when omitted)
+cli graph topology export alko                             # refresh partition bundle (lake)
+cli graph topology lake-sql "SELECT opportunity_id, count(*) FROM LineItem GROUP BY 1"
+cli graph topology assemble --target /tmp/all.lbdb         # single DB from all bundles
 ```
 
 `cli graph display` generates an interactive graph visualization from a Cypher query.

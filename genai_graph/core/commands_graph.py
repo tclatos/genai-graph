@@ -9,6 +9,11 @@ Provides:
                 and open it in the default web browser.
 - ``query``   : Launch an interactive Textual TUI to test Cypher queries, explore
                 schema tables, and run generic examples, or execute in batch mode.
+- ``topology``: Per-partition databases, reference bundles, Parquet lake and assembly
+                (see ``genai_graph.core.commands_topology``).
+
+Every command accepts ``--partition`` to target one partition database when a
+``graph_topology`` is configured.
 """
 
 from __future__ import annotations
@@ -29,10 +34,16 @@ from genai_graph.kg.backend import LadybugBackend
 console = Console()
 
 
-def resolve_graph_db_path(db_path: str | None = None) -> str:
-    """Resolve database path from parameter, ``graph_db.default``, ``docgraph.default``, or ``paths.kg_db``."""
+def resolve_graph_db_path(db_path: str | None = None, partition: str | None = None) -> str:
+    """Resolve database path from parameter, ``graph_topology``, ``graph_db.default``, ``docgraph.default``, or ``paths.kg_db``."""
     if db_path:
         return db_path
+
+    from genai_graph.kg.topology import resolve_topology_db
+
+    topo_db = resolve_topology_db(partition)
+    if topo_db:
+        return topo_db
 
     from genai_tk.config_mgmt.config_mngr import global_config
     from genai_tk.config_mgmt.file_patterns import resolve_config_path
@@ -73,6 +84,9 @@ class GraphCommands(CliTopCommand):
 
     def register_sub_commands(self, cli_app: typer.Typer) -> None:  # type: ignore[override]
         """Register ``graph`` subcommands on the given Typer application."""
+        from genai_graph.core.commands_topology import topology_app
+
+        cli_app.add_typer(topology_app, name="topology")
 
         @cli_app.command("info")
         def info(
@@ -80,9 +94,13 @@ class GraphCommands(CliTopCommand):
                 str | None,
                 typer.Option("--db", "-d", help="Path to the graph database. Defaults to graph_db.default."),
             ] = None,
+            partition: Annotated[
+                str | None,
+                typer.Option("--partition", help="Partition database to use when graph_topology is configured."),
+            ] = None,
         ) -> None:
             """Show the database path and node and relationship counts by type."""
-            db_file = Path(resolve_graph_db_path(db_path)).expanduser().resolve()
+            db_file = Path(resolve_graph_db_path(db_path, partition)).expanduser().resolve()
             if not db_file.exists():
                 console.print(f"[red]Error: Graph database not found at:[/red] {db_file}")
                 raise typer.Exit(1)
@@ -124,9 +142,13 @@ class GraphCommands(CliTopCommand):
                 str | None,
                 typer.Option("--db", "-d", help="Path to the graph database. Defaults to graph_db.default."),
             ] = None,
+            partition: Annotated[
+                str | None,
+                typer.Option("--partition", help="Partition database to use when graph_topology is configured."),
+            ] = None,
         ) -> None:
             """Open the graph in the native BugScope desktop application."""
-            db_file = Path(resolve_graph_db_path(db_path)).expanduser().resolve()
+            db_file = Path(resolve_graph_db_path(db_path, partition)).expanduser().resolve()
             if not db_file.exists():
                 console.print(f"[red]Error: Graph database not found at:[/red] {db_file}")
                 raise typer.Exit(1)
@@ -175,6 +197,10 @@ class GraphCommands(CliTopCommand):
                     help="Path to Ladybug/Kùzu database directory. Defaults to graph_db.default.",
                 ),
             ] = None,
+            partition: Annotated[
+                str | None,
+                typer.Option("--partition", help="Partition database to use when graph_topology is configured."),
+            ] = None,
             output: Annotated[
                 str | None,
                 typer.Option(
@@ -210,7 +236,7 @@ class GraphCommands(CliTopCommand):
             """Create an interactive HTML graph visualization and open it in the browser."""
             from genai_graph.kg.export.html import generate_html
 
-            resolved_db = resolve_graph_db_path(db_path)
+            resolved_db = resolve_graph_db_path(db_path, partition)
             db_file = Path(resolved_db)
             if not db_file.exists():
                 console.print(f"[red]Error: Graph database not found at:[/red] {resolved_db}")
@@ -257,6 +283,10 @@ class GraphCommands(CliTopCommand):
                     "-d",
                     help="Path to Ladybug/Kùzu database directory or schema JSON file. Defaults to graph_db.default.",
                 ),
+            ] = None,
+            partition: Annotated[
+                str | None,
+                typer.Option("--partition", help="Partition database to use when graph_topology is configured."),
             ] = None,
             output: Annotated[
                 str | None,
@@ -319,7 +349,7 @@ class GraphCommands(CliTopCommand):
                         console.print(f"[red]Error: Could not resolve schema for KG profile '{kg}': {exc}[/red]")
                         raise typer.Exit(1) from exc
             else:
-                resolved_db = resolve_graph_db_path(db_path)
+                resolved_db = resolve_graph_db_path(db_path, partition)
                 db_file = Path(resolved_db)
                 if not db_file.exists():
                     console.print(f"[red]Error: Graph database not found at:[/red] {resolved_db}")
@@ -396,6 +426,10 @@ class GraphCommands(CliTopCommand):
                     help="Path to Ladybug/Kùzu database directory. Defaults to graph_db.default.",
                 ),
             ] = None,
+            partition: Annotated[
+                str | None,
+                typer.Option("--partition", help="Partition database to use when graph_topology is configured."),
+            ] = None,
             query_str: Annotated[
                 str | None,
                 typer.Option(
@@ -429,7 +463,7 @@ class GraphCommands(CliTopCommand):
                 cli graph query --db data/kg/rfq_tree.db
                 cli graph query -q "CALL show_tables() RETURN *" --batch
             """
-            resolved_db = resolve_graph_db_path(db_path)
+            resolved_db = resolve_graph_db_path(db_path, partition)
             db_file = Path(resolved_db)
             if not db_file.exists():
                 console.print(f"[red]Error: Graph database not found at:[/red] {resolved_db}")

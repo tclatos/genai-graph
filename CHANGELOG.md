@@ -17,6 +17,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) — [Semantic V
 
 ### Added
 
+- **Graph inspection and Ladybug Explorer:** `cli graph info` reports the resolved
+  database path and node/relationship counts, while `cli graph explorer` launches
+  the Docker-based UI with optional read-only access and actionable startup errors.
 - **Opt-in `auto_pdf` markdownize profile:** routes PDFs by sampled content using configured
   converter capabilities. The existing `docling` name remains an alias of the explicitly
   named `docling_ocr_images` instance. The default policy can send PDFs to Mistral OCR.

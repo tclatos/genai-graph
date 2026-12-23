@@ -39,6 +39,26 @@ The KG Explorer is a Streamlit page that provides an interactive interface for e
 
 ## Usage
 
+### Ladybug Explorer and database statistics
+
+For database statistics or the Docker-based [Ladybug Explorer](https://docs.ladybugdb.com/visualization/lbug-explorer/):
+
+```bash
+uv run cli graph info --db path/to/graph.lbdb
+uv run cli graph explorer --db path/to/graph.lbdb --read-only
+```
+
+Both commands use the configured graph database when `--db` is omitted. Info opens
+the database read-only and shows node and relationship counts by type. Explorer
+requires Docker, runs in the foreground at http://localhost:8000, and stops with
+Ctrl+C. Use `--port` to choose another local port. Explorer has write access by
+default; pass `--read-only` to prevent edits. Close other processes accessing the
+database if Ladybug reports that it is locked. The Explorer image and the database
+must use compatible Ladybug storage versions; the Docker output reports a version
+mismatch if they do not.
+Use `--image ghcr.io/ladybugdb/explorer:dev` to try the development image for
+databases created with nightly Ladybug builds.
+
 ### Running the KG Explorer
 
 1. Make sure you have a Knowledge Graph database set up:

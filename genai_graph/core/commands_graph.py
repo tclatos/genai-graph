@@ -1,6 +1,8 @@
 """CLI commands for interacting with and querying Graph databases (``cli graph ...``).
 
 Provides:
+- ``info``    : Display database location and node/relationship counts.
+- ``explorer``: Launch the Ladybug Explorer Docker image.
 - ``display`` : Generate an interactive HTML graph visualization (D3.js force-directed layout)
                 and open it in the default web browser.
 - ``schema``  : Generate an interactive HTML graph schema visualization (D3.js force-directed layout)
@@ -11,6 +13,7 @@ Provides:
 
 from __future__ import annotations
 
+import subprocess
 import webbrowser
 from pathlib import Path
 from typing import Annotated
@@ -69,6 +72,118 @@ class GraphCommands(CliTopCommand):
 
     def register_sub_commands(self, cli_app: typer.Typer) -> None:  # type: ignore[override]
         """Register ``graph`` subcommands on the given Typer application."""
+
+        @cli_app.command("info")
+        def info(
+            db_path: Annotated[
+                str | None,
+                typer.Option("--db", "-d", help="Path to the graph database. Defaults to graph_db.default."),
+            ] = None,
+        ) -> None:
+            """Show the database path and node and relationship counts by type."""
+            db_file = Path(resolve_graph_db_path(db_path)).expanduser().resolve()
+            if not db_file.exists():
+                console.print(f"[red]Error: Graph database not found at:[/red] {db_file}")
+                raise typer.Exit(1)
+
+            backend = LadybugBackend()
+            try:
+                backend.connect(str(db_file), read_only=True)
+                tables = backend.execute_get_as_df("CALL show_tables() RETURN name, type", union=False)
+                counts: dict[str, list[tuple[str, int]]] = {"NODE": [], "REL": []}
+                for name, table_type in tables[["name", "type"]].itertuples(index=False, name=None):
+                    if table_type not in counts:
+                        continue
+                    quoted_name = str(name).replace("`", "``")
+                    pattern = f"(n:`{quoted_name}`)" if table_type == "NODE" else f"()-[n:`{quoted_name}`]->()"
+                    result = backend.execute_get_as_df(f"MATCH {pattern} RETURN count(n) AS count", union=False)
+                    counts[table_type].append((str(name), int(result.iloc[0]["count"])))
+            except Exception as exc:
+                console.print(f"[red]Could not inspect graph database:[/red] {exc}")
+                console.print("Close any process holding the database lock and check database permissions.")
+                raise typer.Exit(1) from exc
+            finally:
+                backend.close()
+
+            console.print(f"[bold]Database:[/bold] {db_file}")
+            for table_type, title in (("NODE", "Nodes"), ("REL", "Relationships")):
+                entries = sorted(counts[table_type])
+                console.print(f"[bold]{title}:[/bold] {sum(count for _, count in entries)} ({len(entries)} types)")
+                if entries:
+                    table = Table(title=f"{title} by type")
+                    table.add_column("Type")
+                    table.add_column("Count", justify="right")
+                    for name, count in entries:
+                        table.add_row(name, str(count))
+                    console.print(table)
+
+        @cli_app.command("explorer")
+        def explorer(
+            db_path: Annotated[
+                str | None,
+                typer.Option("--db", "-d", help="Path to the graph database. Defaults to graph_db.default."),
+            ] = None,
+            port: Annotated[int, typer.Option("--port", min=1, max=65535, help="Local web port.")] = 8000,
+            image: Annotated[
+                str, typer.Option("--image", help="Explorer Docker image (use the dev tag for nightly databases).")
+            ] = "ghcr.io/ladybugdb/explorer:latest",
+            read_only: Annotated[
+                bool,
+                typer.Option("--read-only/--write", help="Open the database read-only instead of read-write."),
+            ] = False,
+        ) -> None:
+            """Run Ladybug Explorer in Docker until interrupted."""
+            db_file = Path(resolve_graph_db_path(db_path)).expanduser().resolve()
+            if not db_file.exists():
+                console.print(f"[red]Error: Graph database not found at:[/red] {db_file}")
+                raise typer.Exit(1)
+
+            command = [
+                "docker",
+                "run",
+                "--rm",
+                "-p",
+                f"127.0.0.1:{port}:8000",
+                "--mount",
+                f"type=bind,source={db_file.parent},target=/database",
+                "-e",
+                f"LBUG_FILE={db_file.name}",
+            ]
+            if read_only:
+                command.extend(["-e", "MODE=READ_ONLY"])
+            command.append(image)
+            console.print(f"Starting Ladybug Explorer at http://localhost:{port} (Ctrl+C to stop).")
+            if not read_only:
+                console.print("[yellow]Explorer has write access to this database.[/yellow]")
+            try:
+                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            except FileNotFoundError as exc:
+                console.print("[red]Docker was not found.[/red] Install Docker and start its daemon.")
+                raise typer.Exit(1) from exc
+            except OSError as exc:
+                console.print(f"[red]Could not start Docker:[/red] {exc}")
+                raise typer.Exit(1) from exc
+            assert process.stdout is not None
+            started = False
+            try:
+                with process.stdout:
+                    for line in process.stdout:
+                        typer.echo(line, nl=False)
+                        if "deployed server started on port" in line.lower():
+                            started = True
+                returncode = process.wait()
+            except KeyboardInterrupt:
+                if process.poll() is None:
+                    process.terminate()
+                process.wait()
+                raise typer.Exit(130) from None
+            if returncode or not started:
+                console.print(
+                    "[red]Ladybug Explorer failed.[/red] Check the Docker output above. "
+                    "Ensure Docker is running, the port is free, no other process holds the database lock, "
+                    "and the Explorer image supports the database storage version (see --image)."
+                )
+                raise typer.Exit(1)
 
         @cli_app.command("display")
         def display(

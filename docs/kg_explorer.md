@@ -39,25 +39,27 @@ The KG Explorer is a Streamlit page that provides an interactive interface for e
 
 ## Usage
 
-### Ladybug Explorer and database statistics
+### BugScope and database statistics
 
-For database statistics or the Docker-based [Ladybug Explorer](https://docs.ladybugdb.com/visualization/lbug-explorer/):
+For database statistics or the native [BugScope](https://github.com/LadybugDB/bugscope) visualizer:
 
 ```bash
 uv run cli graph info --db path/to/graph.lbdb
-uv run cli graph explorer --db path/to/graph.lbdb --read-only
+uv run cli graph explorer --db path/to/graph.lbdb
 ```
 
 Both commands use the configured graph database when `--db` is omitted. Info opens
 the database read-only and shows node and relationship counts by type. Explorer
-requires Docker, runs in the foreground at http://localhost:8000, and stops with
-Ctrl+C. Use `--port` to choose another local port. Explorer has write access by
-default; pass `--read-only` to prevent edits. Close other processes accessing the
-database if Ladybug reports that it is locked. The Explorer image and the database
-must use compatible Ladybug storage versions; the Docker output reports a version
-mismatch if they do not.
-Use `--image ghcr.io/ladybugdb/explorer:dev` to try the development image for
-databases created with nightly Ladybug builds.
+requires the BugScope executable on `PATH` and a graphical desktop session.
+Install BugScope from its [releases](https://github.com/LadybugDB/bugscope/releases)
+or build it following its instructions, and provide its required native system
+libraries. BugScope opens the database with write
+access and displays database loading errors in its window; close other processes
+if it reports a lock. BugScope and the database must use compatible Ladybug
+storage versions. BugScope v0.22.0 uses storage version 49 and cannot open
+version 53 databases; use `cli graph query`, `schema`, or `display` instead.
+The former Docker-specific `--port`, `--image`, and `--read-only` options are
+not supported by the native launcher.
 
 ### Running the KG Explorer
 

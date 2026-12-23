@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import io
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -14,15 +14,6 @@ from typer.testing import CliRunner
 
 from genai_graph.core.commands_graph import GraphCommands, resolve_graph_db_path
 from genai_graph.kg.backend import LadybugBackend
-
-
-class FakeExplorerProcess:
-    def __init__(self, output: str, returncode: int) -> None:
-        self.stdout = io.StringIO(output)
-        self.returncode = returncode
-
-    def wait(self) -> int:
-        return self.returncode
 
 
 def _cli_app() -> typer.Typer:
@@ -99,51 +90,42 @@ def test_cli_graph_info_locked_database(sample_graph_db: str, monkeypatch: pytes
     assert "process holding the database lock" in result.output
 
 
-@pytest.mark.parametrize("read_only", [True, False])
-def test_cli_graph_explorer_command(sample_graph_db: str, monkeypatch: pytest.MonkeyPatch, read_only: bool) -> None:
+def test_cli_graph_explorer_rejects_directory(tmp_path: Path) -> None:
+    result = CliRunner().invoke(_cli_app(), ["graph", "explorer", "--db", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert "BugScope requires a database file" in result.output
+
+
+def test_cli_graph_explorer_command(sample_graph_db: str, monkeypatch: pytest.MonkeyPatch) -> None:
     commands: list[list[str]] = []
 
-    def fake_popen(command: list[str], **kwargs: object) -> FakeExplorerProcess:
+    def fake_run(command: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
         commands.append(command)
-        return FakeExplorerProcess("Deployed server started on port: 8000\n", 0)
+        return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(subprocess, "Popen", fake_popen)
-    args = ["graph", "explorer", "--db", sample_graph_db, "--port", "8765", "--image", "example/explorer:dev"]
-    if read_only:
-        args.append("--read-only")
-    result = CliRunner().invoke(_cli_app(), args)
+    monkeypatch.setattr(shutil, "which", lambda command: "/usr/bin/bugscope")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    result = CliRunner().invoke(_cli_app(), ["graph", "explorer", "--db", sample_graph_db])
 
     assert result.exit_code == 0, result.output
-    path = Path(sample_graph_db).resolve()
-    assert commands == [
-        [
-            "docker",
-            "run",
-            "--rm",
-            "-p",
-            "127.0.0.1:8765:8000",
-            "--mount",
-            f"type=bind,source={path.parent},target=/database",
-            "-e",
-            f"LBUG_FILE={path.name}",
-            *(["-e", "MODE=READ_ONLY"] if read_only else []),
-            "example/explorer:dev",
-        ]
-    ]
+    assert commands == [["bugscope", "--", str(Path(sample_graph_db).resolve())]]
+    assert "write access" in result.output
 
 
-@pytest.mark.parametrize("failure", ["missing", "exit", "startup"])
-def test_cli_graph_explorer_docker_failure(sample_graph_db: str, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
-    def fake_popen(command: list[str], **kwargs: object) -> FakeExplorerProcess:
-        if failure == "missing":
-            raise FileNotFoundError("docker")
-        return FakeExplorerProcess("Error getting version of Lbug: incompatible database\n", int(failure == "exit"))
+@pytest.mark.parametrize("failure", ["missing", "disappeared", "exit"])
+def test_cli_graph_explorer_failure(sample_graph_db: str, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    def fake_run(command: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+        if failure == "disappeared":
+            raise FileNotFoundError("bugscope")
+        return subprocess.CompletedProcess(command, 1)
 
-    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(shutil, "which", lambda command: None if failure == "missing" else "/usr/bin/bugscope")
+    monkeypatch.setattr(subprocess, "run", fake_run)
     result = CliRunner().invoke(_cli_app(), ["graph", "explorer", "--db", sample_graph_db])
 
     assert result.exit_code == 1
-    assert ("Docker was not found" if failure == "missing" else "database lock") in result.output
+    assert ("BugScope was not found" if failure != "exit" else "BugScope exited with status 1") in result.output
 
 
 def test_cli_graph_display(sample_graph_db: str, tmp_path: Path) -> None:

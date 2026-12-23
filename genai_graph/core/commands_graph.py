@@ -2,7 +2,7 @@
 
 Provides:
 - ``info``    : Display database location and node/relationship counts.
-- ``explorer``: Launch the Ladybug Explorer Docker image.
+- ``explorer``: Launch the native BugScope graph visualizer.
 - ``display`` : Generate an interactive HTML graph visualization (D3.js force-directed layout)
                 and open it in the default web browser.
 - ``schema``  : Generate an interactive HTML graph schema visualization (D3.js force-directed layout)
@@ -13,6 +13,7 @@ Provides:
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import webbrowser
 from pathlib import Path
@@ -123,65 +124,44 @@ class GraphCommands(CliTopCommand):
                 str | None,
                 typer.Option("--db", "-d", help="Path to the graph database. Defaults to graph_db.default."),
             ] = None,
-            port: Annotated[int, typer.Option("--port", min=1, max=65535, help="Local web port.")] = 8000,
-            image: Annotated[
-                str, typer.Option("--image", help="Explorer Docker image (use the dev tag for nightly databases).")
-            ] = "ghcr.io/ladybugdb/explorer:latest",
-            read_only: Annotated[
-                bool,
-                typer.Option("--read-only/--write", help="Open the database read-only instead of read-write."),
-            ] = False,
         ) -> None:
-            """Run Ladybug Explorer in Docker until interrupted."""
+            """Open the graph in the native BugScope desktop application."""
             db_file = Path(resolve_graph_db_path(db_path)).expanduser().resolve()
             if not db_file.exists():
                 console.print(f"[red]Error: Graph database not found at:[/red] {db_file}")
                 raise typer.Exit(1)
 
-            command = [
-                "docker",
-                "run",
-                "--rm",
-                "-p",
-                f"127.0.0.1:{port}:8000",
-                "--mount",
-                f"type=bind,source={db_file.parent},target=/database",
-                "-e",
-                f"LBUG_FILE={db_file.name}",
-            ]
-            if read_only:
-                command.extend(["-e", "MODE=READ_ONLY"])
-            command.append(image)
-            console.print(f"Starting Ladybug Explorer at http://localhost:{port} (Ctrl+C to stop).")
-            if not read_only:
-                console.print("[yellow]Explorer has write access to this database.[/yellow]")
+            if not db_file.is_file():
+                console.print(f"[red]Error: BugScope requires a database file:[/red] {db_file}")
+                raise typer.Exit(1)
+
+            if not shutil.which("bugscope"):
+                console.print(
+                    "[red]BugScope was not found on PATH.[/red] Install it from "
+                    "https://github.com/LadybugDB/bugscope and add its executable to PATH."
+                )
+                raise typer.Exit(1)
+
+            console.print(f"Starting BugScope with database: {db_file}")
+            console.print("[yellow]BugScope opens the database with write access.[/yellow]")
+            console.print("If loading fails, check the BugScope window for database lock or storage-version errors.")
             try:
-                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                result = subprocess.run(["bugscope", "--", str(db_file)], check=False)
             except FileNotFoundError as exc:
-                console.print("[red]Docker was not found.[/red] Install Docker and start its daemon.")
+                console.print(
+                    "[red]BugScope was not found on PATH.[/red] Install it from "
+                    "https://github.com/LadybugDB/bugscope and ensure the bugscope executable is on PATH."
+                )
                 raise typer.Exit(1) from exc
             except OSError as exc:
-                console.print(f"[red]Could not start Docker:[/red] {exc}")
+                console.print(f"[red]Could not start BugScope:[/red] {exc}")
                 raise typer.Exit(1) from exc
-            assert process.stdout is not None
-            started = False
-            try:
-                with process.stdout:
-                    for line in process.stdout:
-                        typer.echo(line, nl=False)
-                        if "deployed server started on port" in line.lower():
-                            started = True
-                returncode = process.wait()
             except KeyboardInterrupt:
-                if process.poll() is None:
-                    process.terminate()
-                process.wait()
                 raise typer.Exit(130) from None
-            if returncode or not started:
+            if result.returncode:
                 console.print(
-                    "[red]Ladybug Explorer failed.[/red] Check the Docker output above. "
-                    "Ensure Docker is running, the port is free, no other process holds the database lock, "
-                    "and the Explorer image supports the database storage version (see --image)."
+                    f"[red]BugScope exited with status {result.returncode}.[/red] Check its output above and "
+                    "ensure its system libraries and a graphical session are available."
                 )
                 raise typer.Exit(1)
 
